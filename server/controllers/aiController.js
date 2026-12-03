@@ -1,11 +1,6 @@
-import Groq from 'groq-sdk';
-import { supabase } from '../config/supabase.js';
-import { updateXP } from './statsController.js';
+import { createGroqCompletion, extractTextFromImage } from '../utils/groq.js';
+import { updateXP, recordTestResult } from './statsController.js';
 import { sendTestResultEmail } from '../utils/emailService.js';
-
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
-
-const MODEL = 'llama-3.3-70b-versatile';
 
 const MENTOR_SYSTEM_PROMPT = `You are an elite AI study mentor — part motivational coach, part genius tutor. You make learning addictive.
 
@@ -18,6 +13,54 @@ Your style:
 - Never end without giving the student a clear next action
 - Occasionally challenge the student with a quick question to test understanding`;
 
+// Helper to strip markdown JSON blocks and parse safely
+const parseJsonSafely = (rawText) => {
+  if (!rawText) return null;
+  const trimmed = rawText.trim();
+
+  // Try direct parse first
+  try {
+    return JSON.parse(trimmed);
+  } catch (e) {
+    // Continue to extractors
+  }
+
+  // Extract from markdown code block if present
+  const codeBlockMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (codeBlockMatch && codeBlockMatch[1]) {
+    try {
+      return JSON.parse(codeBlockMatch[1].trim());
+    } catch (e) {
+      // Continue
+    }
+  }
+
+  // Find first { or [ and last } or ]
+  const firstBrace = trimmed.indexOf('{');
+  const firstBracket = trimmed.indexOf('[');
+  let startIdx = -1;
+  let endIdx = -1;
+
+  if (firstBrace !== -1 && (firstBracket === -1 || firstBrace < firstBracket)) {
+    startIdx = firstBrace;
+    endIdx = trimmed.lastIndexOf('}');
+  } else if (firstBracket !== -1) {
+    startIdx = firstBracket;
+    endIdx = trimmed.lastIndexOf(']');
+  }
+
+  if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+    const candidate = trimmed.substring(startIdx, endIdx + 1);
+    try {
+      return JSON.parse(candidate);
+    } catch (e) {
+      // Continue
+    }
+  }
+
+  throw new Error(`Failed to parse AI JSON response: ${trimmed.slice(0, 100)}...`);
+};
+
 // ─── Chat With Mentor ────────────────────────────────────────────────────────
 export const chatWithMentor = async (req, res) => {
   try {
@@ -29,8 +72,7 @@ export const chatWithMentor = async (req, res) => {
       ? `\n\nThe student is preparing for **${selectedExam}**. Tailor all explanations, examples, study plans, and advice specifically for this exam's syllabus, pattern, and difficulty level.`
       : '';
 
-    const completion = await groq.chat.completions.create({
-      model: MODEL,
+    const completion = await createGroqCompletion({
       messages: [
         { role: 'system', content: MENTOR_SYSTEM_PROMPT + examContext },
         ...history,
@@ -86,8 +128,7 @@ Return ONLY valid JSON in this exact format:
   ]
 }`;
 
-    const completion = await groq.chat.completions.create({
-      model: MODEL,
+    const completion = await createGroqCompletion({
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: `Generate a ${daysUntilExam}-day study plan for ${selectedExam || 'my exam'}.` }
@@ -95,14 +136,18 @@ Return ONLY valid JSON in this exact format:
       temperature: 0.7, max_tokens: 4000,
     });
 
-    const raw = completion.choices[0].message.content.trim()
-      .replace(/^```json\n?/, '').replace(/^```\n?/, '').replace(/\n?```$/, '');
-    
-    const planData = JSON.parse(raw);
+    const raw = completion.choices[0].message.content;
+    const planData = parseJsonSafely(raw);
     res.json(planData);
 
-    // Award XP for creating a study plan
-    await updateXP(req.user.id, 100, 'revision', `Generated a ${daysUntilExam}-day study plan for ${selectedExam || 'exam'}`);
+    // Award XP for creating a study plan (non-blocking)
+    if (req.user) {
+      try {
+        await updateXP(req.user.id, 100, 'revision', `Generated a ${daysUntilExam}-day study plan for ${selectedExam || 'exam'}`);
+      } catch (e) {
+        console.warn('XP update failed in study plan:', e.message);
+      }
+    }
   } catch (err) {
     console.error("Groq study plan error:", err.message);
     res.status(500).json({ error: err.message || "Failed to generate study plan" });
@@ -129,8 +174,7 @@ Focus on:
 Be conversational, specific, and encouraging. Reference ${selectedExam || 'the exam'} patterns.
 Return the response in clean HTML format (h3, p, ul, li, strong). No markdown code blocks.`;
 
-    const completion = await groq.chat.completions.create({
-      model: MODEL,
+    const completion = await createGroqCompletion({
       messages: [
         { role: 'system', content: systemPrompt },
         { 
@@ -175,8 +219,7 @@ Include:
 
 Format in clean HTML (h3, p, ul, li, strong). No markdown code blocks.`;
 
-    const completion = await groq.chat.completions.create({
-      model: MODEL,
+    const completion = await createGroqCompletion({
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: `Generate revision sheet for ${topic}.` }
@@ -186,8 +229,14 @@ Format in clean HTML (h3, p, ul, li, strong). No markdown code blocks.`;
 
     res.json({ sheetHTML: completion.choices[0].message.content });
     
-    // Update XP for revision
-    await updateXP(req.user.id, 50, 'revision', `Revised ${topic} in ${subject}`);
+    // Update XP for revision (non-blocking)
+    if (req.user) {
+      try {
+        await updateXP(req.user.id, 50, 'revision', `Revised ${topic} in ${subject}`);
+      } catch (e) {
+        console.warn('XP update failed in revision sheet:', e.message);
+      }
+    }
   } catch (err) {
     console.error("Revision sheet error:", err.message);
     res.status(500).json({ error: err.message || "Failed to generate revision sheet" });
@@ -202,18 +251,18 @@ export const reviseFromNotes = async (req, res) => {
 
     let content = notesText;
     if (notesImage) {
-      const vision = await groq.chat.completions.create({
-        model: 'llama-3.2-11b-vision-preview',
-        messages: [{
-          role: 'user',
-          content: [
-            { type: 'image_url', image_url: { url: `data:${mimeType};base64,${notesImage}` } },
-            { type: 'text', text: 'Extract all the text from this image completely and accurately.' }
-          ]
-        }],
-        max_tokens: 2000,
-      });
-      content = vision.choices[0].message.content;
+      try {
+        content = await extractTextFromImage(
+          notesImage,
+          mimeType,
+          'Extract all the text from this image completely and accurately.'
+        );
+      } catch (visionErr) {
+        console.warn('Vision OCR error:', visionErr.message);
+        if (!content) {
+          return res.status(400).json({ error: "Image OCR is currently unavailable. Please paste your notes as text directly." });
+        }
+      }
     }
 
     const systemPrompt = `You are an expert study assistant. Analyze these notes and generate:
@@ -230,8 +279,7 @@ Return ONLY valid JSON:
   "quiz": [...]
 }`;
 
-    const completion = await groq.chat.completions.create({
-      model: MODEL,
+    const completion = await createGroqCompletion({
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: `Here are the notes: ${content}` }
@@ -239,14 +287,18 @@ Return ONLY valid JSON:
       temperature: 0.7, max_tokens: 4000,
     });
 
-    const raw = completion.choices[0].message.content.trim()
-      .replace(/^```json\n?/, '').replace(/^```\n?/, '').replace(/\n?```$/, '');
-    
-    const result = JSON.parse(raw);
+    const raw = completion.choices[0].message.content;
+    const result = parseJsonSafely(raw);
     res.json(result);
 
-    // Award XP for revising from notes
-    await updateXP(req.user.id, 75, 'revision', `Synthesized study nodes from uploaded data packets`);
+    // Award XP for revising from notes (non-blocking)
+    if (req.user) {
+      try {
+        await updateXP(req.user.id, 75, 'revision', `Synthesized study nodes from uploaded data packets`);
+      } catch (e) {
+        console.warn('XP update error in notes revision:', e.message);
+      }
+    }
   } catch (err) {
     console.error("Revise from notes error:", err.message);
     res.status(500).json({ error: err.message || "Failed to revise from notes" });
@@ -278,8 +330,7 @@ Please provide:
 5. Comparison with last 3 years ${examName} cutoffs
 6. Specific actionable tips to improve score in next attempt`;
 
-    const completion = await groq.chat.completions.create({
-      model: MODEL,
+    const completion = await createGroqCompletion({
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: prompt }
@@ -320,8 +371,7 @@ Return ONLY valid JSON in this exact format, with no extra text before or after:
 }
 "correct" must be a 0-indexed integer (0=A, 1=B, 2=C, 3=D). Do not include markdown, backticks, or any wrapper text.`;
 
-    const completion = await groq.chat.completions.create({
-      model: MODEL,
+    const completion = await createGroqCompletion({
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: `Generate ${numQuestions} ${difficulty} ${subject} questions for ${selectedExam}.` }
@@ -329,10 +379,8 @@ Return ONLY valid JSON in this exact format, with no extra text before or after:
       temperature: 0.7, max_tokens: 4000, top_p: 0.95,
     });
 
-    const raw = completion.choices[0].message.content.trim();
-    // Strip any accidental markdown fences
-    const jsonStr = raw.replace(/^```json\n?/, '').replace(/^```\n?/, '').replace(/\n?```$/, '');
-    const testData = JSON.parse(jsonStr);
+    const raw = completion.choices[0].message.content;
+    const testData = parseJsonSafely(raw);
     res.json(testData);
   } catch (err) {
     console.error("Groq generate test error:", err.message);
@@ -362,27 +410,25 @@ export const generateTestFromNotes = async (req, res) => {
 
     let contentToAnalyze = notesText;
 
-    // If image, use Groq vision model to OCR the text first
     if (notesImage) {
-      const visionCompletion = await groq.chat.completions.create({
-        model: 'llama-3.2-11b-vision-preview',
-        messages: [{
-          role: 'user',
-          content: [
-            { type: 'image_url', image_url: { url: `data:${mimeType};base64,${notesImage}` } },
-            { type: 'text', text: 'Extract all the text from this image completely and accurately. Return only the extracted text, nothing else.' }
-          ]
-        }],
-        max_tokens: 2000,
-      });
-      contentToAnalyze = visionCompletion.choices[0].message.content;
+      try {
+        contentToAnalyze = await extractTextFromImage(
+          notesImage,
+          mimeType,
+          'Extract all the text from this image completely and accurately. Return only the extracted text, nothing else.'
+        );
+      } catch (visionErr) {
+        console.warn('Vision OCR failed:', visionErr.message);
+        if (!contentToAnalyze) {
+          return res.status(400).json({ error: 'Image OCR is currently unavailable. Please paste your notes as text.' });
+        }
+      }
     }
 
-    if (!contentToAnalyze || contentToAnalyze.trim().length < 50) {
+    if (!contentToAnalyze || contentToAnalyze.trim().length < 20) {
       return res.status(400).json({ error: 'Notes content is too short or could not be extracted.' });
     }
 
-    // Truncate to avoid token limit overruns (~12k chars is safe)
     const truncated = contentToAnalyze.slice(0, 12000);
 
     const systemPrompt = `You are an expert test creator. A student has provided their personal study notes and you must generate a high-quality test strictly based ONLY on the content in those notes. Do not add questions about topics not present in the notes.
@@ -414,8 +460,7 @@ Return ONLY valid JSON with no extra text, no markdown fences:
   ]
 }`;
 
-    const completion = await groq.chat.completions.create({
-      model: MODEL,
+    const completion = await createGroqCompletion({
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: `Here are my study notes:\n\n${truncated}` }
@@ -424,10 +469,8 @@ Return ONLY valid JSON with no extra text, no markdown fences:
       max_tokens: 4000,
     });
 
-    const raw = completion.choices[0].message.content.trim()
-      .replace(/^```json\n?/, '').replace(/^```\n?/, '').replace(/\n?```$/, '');
-
-    const testData = JSON.parse(raw);
+    const raw = completion.choices[0].message.content;
+    const testData = parseJsonSafely(raw);
 
     res.json({ success: true, test: testData, extractedText: contentToAnalyze });
   } catch (err) {
@@ -436,6 +479,7 @@ Return ONLY valid JSON with no extra text, no markdown fences:
   }
 };
 
+// ─── Generate Mock Exam ─────────────────────────────────────────────────────
 export const generateMockExam = async (req, res) => {
   try {
     if (!process.env.GROQ_API_KEY) return res.status(500).json({ error: "GROQ_API_KEY is not set in .env" });
@@ -462,8 +506,7 @@ Return ONLY valid JSON, no extra text:
   ]
 }`;
 
-    const completion = await groq.chat.completions.create({
-      model: MODEL,
+    const completion = await createGroqCompletion({
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: `Generate a ${numQuestions}-question ${selectedExam} mock exam.` }
@@ -471,9 +514,8 @@ Return ONLY valid JSON, no extra text:
       temperature: 0.7, max_tokens: 4000, top_p: 0.95,
     });
 
-    const raw = completion.choices[0].message.content.trim();
-    const jsonStr = raw.replace(/^```json\n?/, '').replace(/^```\n?/, '').replace(/\n?```$/, '');
-    const mockData = JSON.parse(jsonStr);
+    const raw = completion.choices[0].message.content;
+    const mockData = parseJsonSafely(raw);
     res.json(mockData);
   } catch (err) {
     console.error("Groq mock exam error:", err.message);
@@ -481,56 +523,56 @@ Return ONLY valid JSON, no extra text:
   }
 };
 
+// ─── Submit Test ────────────────────────────────────────────────────────────
 export const submitTest = async (req, res) => {
   try {
     const userId = req.user.id;
     const { exam, subject, score, total, timeTaken } = req.body;
     
-    const accuracy = Math.round((score / total) * 100);
-    
-    // 1. Save test result
-    const { data, error } = await supabase
-      .from('test_results')
-      .insert([{
-        user_id: userId,
-        exam,
-        subject,
-        score,
-        total,
-        accuracy,
-        time_taken: timeTaken
-      }])
-      .select()
-      .single();
+    const accuracy = total > 0 ? Math.round((score / total) * 100) : 0;
+    const xpAwarded = total > 0 ? Math.floor((score / total) * 200) : 50;
 
-    if (error) throw error;
-
-    // 2. Award XP based on score percentage
-    const xpAwarded = Math.floor((score / total) * 200); // Max 200 XP per test
-    await updateXP(userId, xpAwarded, 'test', `Completed ${subject} test with ${accuracy}% accuracy`);
-
-    // 3. Update total tests and avg score in user_stats
-    const { data: stats } = await supabase.from('user_stats').select('total_tests, average_score').eq('user_id', userId).single();
-    const newTotal = (stats?.total_tests || 0) + 1;
-    const newAvg = stats?.average_score ? ((stats.average_score * stats.total_tests) + accuracy) / newTotal : accuracy;
-
-    await supabase.from('user_stats').update({
-      total_tests: newTotal,
-      average_score: Math.round(newAvg)
-    }).eq('user_id', userId);
-
-    // Send test result email (async)
-    sendTestResultEmail(req.user.email, req.user.user_metadata?.name || 'Student', {
+    let testRecord = {
+      id: `res_${Date.now()}`,
+      user_id: userId,
       exam,
       subject,
       score,
       total,
       accuracy,
-      xpEarned: xpAwarded
-    });
+      time_taken: timeTaken,
+      created_at: new Date().toISOString()
+    };
 
-    res.json({ success: true, xpEarned: xpAwarded, result: data });
+    // 1. Record test result
+    await recordTestResult(userId, testRecord);
+
+    // 2. Award XP
+    try {
+      await updateXP(userId, xpAwarded, 'test', `Completed ${subject} test with ${accuracy}% accuracy`);
+    } catch (xpErr) {
+      console.warn('XP award warning:', xpErr.message);
+    }
+
+    // 3. Send test result email (async, non-blocking)
+    if (req.user?.email && req.user.email !== 'guest@rankrise.ai') {
+      try {
+        sendTestResultEmail(req.user.email, req.user.user_metadata?.name || 'Student', {
+          exam,
+          subject,
+          score,
+          total,
+          accuracy,
+          xpEarned: xpAwarded
+        });
+      } catch (emailErr) {
+        console.warn('Email send warning:', emailErr.message);
+      }
+    }
+
+    res.json({ success: true, xpEarned: xpAwarded, result: testRecord });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    console.error('Submit test error:', error);
+    res.status(500).json({ message: error.message || 'Failed to submit test' });
   }
 };

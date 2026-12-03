@@ -1,10 +1,6 @@
-import Groq from 'groq-sdk';
 import crypto from 'crypto';
+import { createGroqCompletion } from '../utils/groq.js';
 import { updateXP } from './statsController.js';
-
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
-
-const MODEL = 'llama-3.3-70b-versatile';
 
 const CHAT_SYSTEM_PROMPT = `You are a witty, sharp, and deeply knowledgeable AI assistant. You never give boring or generic replies. Every response feels like it's coming from a brilliant friend who actually cares — not a textbook.
 
@@ -21,20 +17,19 @@ Your personality:
 export const sendMessage = async (req, res) => {
   try {
     if (!process.env.GROQ_API_KEY) {
-      return res.status(500).json({ error: "GROQ_API_KEY is not set in .env" });
+      return res.status(500).json({ error: 'GROQ_API_KEY is not configured' });
     }
 
     const { messages = [], conversationId } = req.body;
 
     if (!messages || messages.length === 0) {
-      return res.status(400).json({ error: "Messages array is required" });
+      return res.status(400).json({ error: 'Messages array is required' });
     }
 
-    const completion = await groq.chat.completions.create({
-      model: MODEL,
+    const completion = await createGroqCompletion({
       messages: [
         { role: 'system', content: CHAT_SYSTEM_PROMPT },
-        ...messages.map(m => ({ role: m.role, content: m.content }))
+        ...messages.map((m) => ({ role: m.role, content: m.content })),
       ],
       temperature: 0.85,
       max_tokens: 1024,
@@ -45,17 +40,20 @@ export const sendMessage = async (req, res) => {
 
     const reply = completion.choices[0].message.content;
 
-    // Update XP for chat session (small reward)
     if (req.user) {
-      await updateXP(req.user.id, 10, 'chat', 'Chatted with AI assistant');
+      try {
+        await updateXP(req.user.id, 10, 'chat', 'Chatted with AI assistant');
+      } catch (e) {
+        console.warn('XP update error in chat:', e.message);
+      }
     }
 
     res.json({
       reply,
-      conversationId: conversationId || crypto.randomUUID()
+      conversationId: conversationId || crypto.randomUUID(),
     });
   } catch (err) {
-    console.error("Groq chat error:", err.message);
-    return res.status(500).json({ error: err.message || "AI chat service failed" });
+    console.error('Groq chat error:', err.message);
+    return res.status(500).json({ error: 'AI chat service failed' });
   }
 };

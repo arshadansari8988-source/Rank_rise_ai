@@ -28,6 +28,62 @@
   --color-primary-hover: #60a5fa;
 }
 
+/* Theme accent color overrides */
+[data-theme="blue"] {
+  --color-primary: #2563eb;
+  --color-primary-rgb: 37, 99, 235;
+  --color-primary-hover: #1d4ed8;
+}
+.dark[data-theme="blue"] {
+  --color-primary: #3b82f6;
+  --color-primary-rgb: 59, 130, 246;
+  --color-primary-hover: #60a5fa;
+}
+
+[data-theme="red"] {
+  --color-primary: #dc2626;
+  --color-primary-rgb: 220, 38, 38;
+  --color-primary-hover: #b91c1c;
+}
+.dark[data-theme="red"] {
+  --color-primary: #ef4444;
+  --color-primary-rgb: 239, 68, 68;
+  --color-primary-hover: #f87171;
+}
+
+[data-theme="navy"] {
+  --color-primary: #1e3a8a;
+  --color-primary-rgb: 30, 58, 138;
+  --color-primary-hover: #172554;
+}
+.dark[data-theme="navy"] {
+  --color-primary: #38bdf8;
+  --color-primary-rgb: 56, 189, 248;
+  --color-primary-hover: #7dd3fc;
+}
+
+[data-theme="emerald"] {
+  --color-primary: #059669;
+  --color-primary-rgb: 5, 150, 105;
+  --color-primary-hover: #047857;
+}
+.dark[data-theme="emerald"] {
+  --color-primary: #10b981;
+  --color-primary-rgb: 16, 185, 129;
+  --color-primary-hover: #34d399;
+}
+
+[data-theme="purple"] {
+  --color-primary: #7c3aed;
+  --color-primary-rgb: 124, 58, 237;
+  --color-primary-hover: #6d28d9;
+}
+.dark[data-theme="purple"] {
+  --color-primary: #8b5cf6;
+  --color-primary-rgb: 139, 92, 246;
+  --color-primary-hover: #a78bfa;
+}
+
 @layer base {
   body {
     @apply antialiased overflow-x-hidden;
@@ -85,9 +141,19 @@
     @apply text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 focus:ring-slate-500;
   }
 
-  /* Keep legacy classes for now to avoid breaking builds while refactoring */
+  /* Legacy & utility classes styled to match modern clean theme */
   .glass-card, .glass-panel {
-    @extend .card;
+    background-color: var(--surface-color);
+    border: 1px solid var(--border-color);
+    @apply rounded-xl shadow-sm transition-all duration-200;
+  }
+
+  .inner-glow {
+    box-shadow: inset 0 1px 1px 0 rgba(255, 255, 255, 0.05);
+  }
+
+  .holographic-hover {
+    @apply transition-all duration-200 hover:shadow-md hover:border-slate-300 dark:hover:border-slate-600;
   }
 }
 

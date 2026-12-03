@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
 import { loginSuccess } from '../redux/authSlice';
 import api from '../utils/api';
@@ -14,9 +14,18 @@ const Login = () => {
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState('');
-  
+
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const err = params.get('error');
+    if (err) {
+      setError(decodeURIComponent(err));
+    }
+  }, [location.search]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -24,24 +33,26 @@ const Login = () => {
     setError('');
     try {
       const { data } = await api.post('/api/auth/login', { email, password });
-      
-      const userData = { 
-        id: data._id, 
-        name: data.name, 
+
+      const userData = {
+        id: data._id,
+        name: data.name,
         email: data.email,
         selectedExam: data.selectedExam,
-        isNewUser: data.isNewUser
+        isNewUser: data.isNewUser,
       };
 
       dispatch(loginSuccess({ user: userData, token: data.token }));
-      
+
       if (data.isNewUser) {
         navigate('/exam-catalog');
       } else {
         navigate('/dashboard');
       }
     } catch (err) {
-      setError(err.response?.data?.message || 'Authentication failed. Please check your credentials.');
+      setError(
+        err.response?.data?.message || 'Authentication failed. Please check your credentials.'
+      );
     } finally {
       setLoading(false);
     }
@@ -51,15 +62,21 @@ const Login = () => {
     setGoogleLoading(true);
     setError('');
     try {
-      const { error } = await supabase.auth.signInWithOAuth({
+      if (!supabase) {
+        throw new Error('Google sign-in is not configured. Missing Supabase settings.');
+      }
+      const { data, error: oauthError } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: window.location.origin + '/auth/callback'
-        }
+          redirectTo: window.location.origin + '/auth/callback',
+        },
       });
-      if (error) throw error;
+      if (oauthError) throw oauthError;
+      if (!data?.url) {
+        throw new Error('Could not start Google OAuth flow. Please try again.');
+      }
     } catch (err) {
-      setError(err.message || 'Google authentication failed.');
+      setError(err.message || 'Google authentication failed. Please try again.');
       setGoogleLoading(false);
     }
   };
@@ -67,81 +84,91 @@ const Login = () => {
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6 selection:bg-primary/10">
       <div className="absolute inset-0 bg-dot-pattern opacity-30 pointer-events-none" />
-      
-      <motion.div 
+
+      <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5 }}
         className="w-full max-w-md relative z-10"
       >
         <div className="text-center mb-8">
-           <div className="w-12 h-12 rounded-xl bg-primary flex items-center justify-center shadow-lg shadow-primary/20 mx-auto mb-4">
-              <Brain className="w-7 h-7 text-white" />
-           </div>
-           <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">Welcome back</h1>
-           <p className="text-slate-500 dark:text-slate-400 mt-2">Sign in to continue your preparation</p>
+          <div className="w-12 h-12 rounded-xl bg-primary flex items-center justify-center shadow-lg shadow-primary/20 mx-auto mb-4">
+            <Brain className="w-7 h-7 text-white" />
+          </div>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+            Sign in to RankRise AI
+          </h1>
+          <p className="text-slate-500 dark:text-slate-400 mt-2">
+            Enter your credentials to access your dashboard
+          </p>
         </div>
 
         <div className="bg-surface border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl shadow-slate-200/50 dark:shadow-none p-8 md:p-10">
           {error && (
-            <div className="bg-red-50 dark:bg-red-900/10 border border-red-100 dark:border-red-900/20 text-red-600 dark:text-red-400 p-4 rounded-lg mb-6 text-sm font-medium">
+            <div className="bg-red-50 dark:bg-red-900/10 border border-red-200 dark:border-red-900/20 text-red-600 dark:text-red-400 p-3.5 rounded-lg mb-6 text-sm font-medium flex items-center gap-2">
+              <div className="w-1.5 h-1.5 rounded-full bg-red-600 shrink-0" />
               {error}
             </div>
           )}
 
           <form onSubmit={handleLogin} className="space-y-5">
             <div>
-              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Email address</label>
+              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                Email address
+              </label>
               <div className="relative flex items-center group">
                 <Mail className="absolute left-3.5 w-4.5 h-4.5 text-slate-400 group-focus-within:text-primary transition-colors" />
-                <input 
-                  type="email" 
+                <input
+                  type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg pl-11 pr-4 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all placeholder:text-slate-400"
-                  placeholder="name@company.com"
+                  className="w-full bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 rounded-lg pl-11 pr-4 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all placeholder:text-slate-400 text-sm"
+                  placeholder="name@example.com"
                 />
               </div>
             </div>
-            
+
             <div>
-              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Password</label>
+              <div className="flex justify-between items-center mb-1.5">
+                <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                  Password
+                </label>
+                <a href="#" className="text-xs font-semibold text-primary hover:underline">
+                  Forgot password?
+                </a>
+              </div>
               <div className="relative flex items-center group">
                 <Lock className="absolute left-3.5 w-4.5 h-4.5 text-slate-400 group-focus-within:text-primary transition-colors" />
-                <input 
-                  type="password" 
+                <input
+                  type="password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg pl-11 pr-4 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all placeholder:text-slate-400"
+                  className="w-full bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 rounded-lg pl-11 pr-4 py-2.5 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all placeholder:text-slate-400 text-sm"
                   placeholder="••••••••"
                 />
               </div>
             </div>
 
-            <div className="flex justify-between items-center">
-              <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-400 cursor-pointer">
-                <input type="checkbox" className="w-4 h-4 rounded border-slate-300 text-primary focus:ring-primary" />
-                <span>Remember me</span>
-              </label>
-              <a href="#" className="text-sm font-semibold text-primary hover:underline">Forgot password?</a>
-            </div>
-
-            <Button 
-              type="submit" 
-              disabled={loading}
-              className="w-full py-3"
-            >
-              {loading ? 'Signing in...' : 'Sign in'}
+            <Button type="submit" disabled={loading} className="w-full py-3 mt-2">
+              {loading ? (
+                'Signing in...'
+              ) : (
+                <span className="flex items-center justify-center gap-2">
+                  Sign in <ChevronRight size={16} />
+                </span>
+              )}
             </Button>
 
             <div className="relative flex items-center justify-center my-6">
               <div className="w-full border-t border-slate-200 dark:border-slate-800"></div>
-              <span className="bg-surface px-4 text-xs font-medium text-slate-500 uppercase tracking-widest absolute">OR</span>
+              <span className="bg-surface px-4 text-xs font-medium text-slate-500 uppercase tracking-widest absolute">
+                OR
+              </span>
             </div>
 
-            <button 
+            <button
               type="button"
               onClick={handleGoogleLogin}
               disabled={googleLoading}
@@ -172,30 +199,38 @@ const Login = () => {
               {googleLoading ? 'Connecting...' : 'Sign in with Google'}
             </button>
 
-            <button 
-              type="button"
-              onClick={() => {
-                dispatch(loginSuccess({ 
-                  user: { 
-                    id: 'demo-user', 
-                    name: 'Guest User', 
-                    email: 'guest@rankrise.ai',
-                    selectedExam: 'jee_advanced'
-                  }, 
-                  token: 'demo-token' 
-                }));
-                navigate('/dashboard');
-              }}
-              className="w-full py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg font-semibold text-sm hover:bg-slate-100 dark:hover:bg-slate-700 transition-all flex items-center justify-center gap-2 shadow-sm"
-            >
-              <Sparkles size={16} className="text-primary" />
-              Sign in with Demo Account
-            </button>
+            {!import.meta.env.PROD && (
+              <button
+                type="button"
+                onClick={() => {
+                  dispatch(
+                    loginSuccess({
+                      user: {
+                        id: 'demo-user-id',
+                        _id: 'demo-user-id',
+                        name: 'Guest User',
+                        email: 'guest@rankrise.ai',
+                        selectedExam: 'jee',
+                      },
+                      token: 'demo-token',
+                    })
+                  );
+                  navigate('/dashboard');
+                }}
+                className="w-full py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg font-semibold text-sm hover:bg-slate-100 dark:hover:bg-slate-700 transition-all flex items-center justify-center gap-2 shadow-sm"
+              >
+                <Sparkles size={16} className="text-primary" />
+                Sign in with Demo Account
+              </button>
+            )}
           </form>
         </div>
 
         <p className="text-center text-slate-600 dark:text-slate-400 mt-8 text-sm">
-          Don't have an account? <Link to="/register" className="text-primary hover:underline font-bold">Sign up now</Link>
+          Don't have an account?{' '}
+          <Link to="/register" className="text-primary hover:underline font-bold">
+            Sign up now
+          </Link>
         </p>
       </motion.div>
     </div>

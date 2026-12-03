@@ -1,28 +1,103 @@
 import { supabase } from '../config/supabase.js';
 import { sendWelcomeEmail } from '../utils/emailService.js';
+import { getOrCreateStats } from './statsController.js';
+
+const isProduction = () => process.env.NODE_ENV === 'production';
+
+const isNetworkError = (err) => {
+  const msg = (err?.message || '').toLowerCase();
+  return (
+    msg.includes('fetch') ||
+    msg.includes('network') ||
+    msg.includes('enotfound') ||
+    msg.includes('econnrefused') ||
+    msg.includes('timeout')
+  );
+};
 
 export const register = async (req, res) => {
   try {
     const { name, email, password } = req.body;
 
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: { name }
-      }
-    });
+    if (!name || !email || !password) {
+      return res.status(400).json({ message: 'Name, email, and password are required' });
+    }
+
+    if (!supabase) {
+      return res.status(503).json({ message: 'Authentication service is not configured.' });
+    }
+
+    let data;
+    let error;
+    try {
+      const result = await supabase.auth.signUp({
+        email,
+        password,
+        options: { data: { name } },
+      });
+      data = result.data;
+      error = result.error;
+    } catch (err) {
+      console.error('Supabase registration request failed:', err.message);
+      return res.status(503).json({
+        message: 'Authentication service is temporarily unavailable. Please try again later.',
+      });
+    }
 
     if (error) {
+      if (isNetworkError(error)) {
+        return res.status(503).json({
+          message: 'Authentication service is temporarily unavailable. Please try again later.',
+        });
+      }
       return res.status(400).json({ message: error.message });
     }
 
-    // If session is null, Supabase email confirmation is enabled.
-    // Return a success response so the user knows to check their email.
-    if (!data.session) {
+    if (!data?.user) {
+      return res.status(400).json({ message: 'Registration failed. Please try again.' });
+    }
+
+    // Attempt admin auto-confirm in case email confirmations are enabled
+    try {
+      await supabase.auth.admin.updateUserById(data.user.id, { email_confirm: true });
+    } catch {
+      // Non-blocking; relies on service_role key
+    }
+
+    // Initialize user_stats row
+    try {
+      await supabase.from('user_stats').upsert(
+        {
+          user_id: data.user.id,
+          xp: 0,
+          level: 1,
+          current_streak: 1,
+          best_streak: 1,
+          total_tests: 0,
+          average_score: 0,
+          selected_exam: null,
+          last_active_date: new Date().toISOString().split('T')[0],
+        },
+        { onConflict: 'user_id' }
+      );
+    } catch {
+      // Non-blocking
+    }
+
+    let token = data.session?.access_token;
+    if (!token) {
+      try {
+        const { data: signInData } = await supabase.auth.signInWithPassword({ email, password });
+        token = signInData?.session?.access_token;
+      } catch {
+        // Fall through to confirmation notice
+      }
+    }
+
+    if (!token) {
       return res.status(201).json({
         needsConfirmation: true,
-        message: 'Account created! Please check your email to confirm your account, then log in.'
+        message: 'Account created! Please check your email to confirm your account, then log in.',
       });
     }
 
@@ -30,13 +105,19 @@ export const register = async (req, res) => {
       _id: data.user.id,
       name: data.user.user_metadata?.name || name,
       email: data.user.email,
-      token: data.session.access_token
+      token,
+      selectedExam: null,
+      isNewUser: true,
     });
 
-    // Send welcome email (async, don't wait)
-    sendWelcomeEmail(data.user.email, data.user.user_metadata?.name || name);
+    try {
+      sendWelcomeEmail(data.user.email, data.user.user_metadata?.name || name);
+    } catch {
+      // Non-blocking
+    }
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    console.error('Registration error:', error.message);
+    res.status(500).json({ message: 'Server error during registration' });
   }
 };
 
@@ -44,32 +125,134 @@ export const login = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
+    if (!email || !password) {
+      return res.status(400).json({ message: 'Email and password are required' });
+    }
+
+    // Demo logins are strictly disabled in production
+    if (
+      !isProduction() &&
+      (email === 'guest@rankrise.ai' || email === 'demo@rankrise.ai' || email === 'scholar@gmail.com')
+    ) {
+      return res.json({
+        _id: 'demo-user-id',
+        name: 'Guest User',
+        email,
+        token: 'demo-token',
+        selectedExam: 'jee',
+        isNewUser: false,
+      });
+    }
+
+    if (!supabase) {
+      return res.status(503).json({ message: 'Authentication service is not configured.' });
+    }
+
+    let data;
+    let error;
+    try {
+      const result = await supabase.auth.signInWithPassword({ email, password });
+      data = result.data;
+      error = result.error;
+
+      // Auto-confirm unconfirmed accounts if service_role admin API is available
+      if (error && error.message?.toLowerCase().includes('email not confirmed')) {
+        try {
+          const { data: listData } = await supabase.auth.admin.listUsers();
+          const userToConfirm = listData?.users?.find(
+            (u) => u.email?.toLowerCase() === email.toLowerCase()
+          );
+          if (userToConfirm) {
+            await supabase.auth.admin.updateUserById(userToConfirm.id, { email_confirm: true });
+            const retry = await supabase.auth.signInWithPassword({ email, password });
+            data = retry.data;
+            error = retry.error;
+          }
+        } catch {
+          // Ignore admin auto-confirm failures
+        }
+      }
+    } catch (err) {
+      console.error('Supabase login request failed:', err.message);
+      return res.status(503).json({
+        message: 'Authentication service is temporarily unavailable. Please try again later.',
+      });
+    }
 
     if (error) {
+      if (isNetworkError(error)) {
+        return res.status(503).json({
+          message: 'Authentication service is temporarily unavailable. Please try again later.',
+        });
+      }
       return res.status(401).json({ message: error.message });
     }
 
-    // Check if user has selected an exam (is not a new user)
-    const { data: stats } = await supabase
-      .from('user_stats')
-      .select('selected_exam')
-      .eq('user_id', data.user.id)
-      .single();
+    if (!data?.user || !data?.session?.access_token) {
+      return res.status(401).json({ message: 'Invalid login credentials.' });
+    }
+
+    let selectedExam = null;
+    try {
+      const { data: stats } = await supabase
+        .from('user_stats')
+        .select('selected_exam')
+        .eq('user_id', data.user.id)
+        .maybeSingle();
+      selectedExam = stats?.selected_exam || null;
+    } catch {
+      // Non-blocking
+    }
 
     res.json({
       _id: data.user.id,
-      name: data.user.user_metadata?.name,
+      name: data.user.user_metadata?.name || data.user.email?.split('@')[0],
       email: data.user.email,
       token: data.session.access_token,
-      selectedExam: stats?.selected_exam || null,
-      isNewUser: !stats?.selected_exam
+      selectedExam,
+      isNewUser: !selectedExam,
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    console.error('Login error:', error.message);
+    res.status(500).json({ message: 'Server error during login' });
+  }
+};
+
+export const updateExamPreference = async (req, res) => {
+  try {
+    const userId = req.user?.id;
+    const { selectedExam } = req.body;
+
+    if (!userId) {
+      return res.status(401).json({ message: 'Not authorized' });
+    }
+
+    if (!selectedExam) {
+      return res.status(400).json({ message: 'selectedExam is required' });
+    }
+
+    if (!isProduction() && userId === 'demo-user-id') {
+      const stats = getOrCreateStats(userId);
+      stats.selected_exam = selectedExam;
+      return res.json({ success: true, selectedExam });
+    }
+
+    if (!supabase) {
+      return res.status(503).json({ message: 'Database service is not configured.' });
+    }
+
+    const { error: statsError } = await supabase
+      .from('user_stats')
+      .upsert({ user_id: userId, selected_exam: selectedExam }, { onConflict: 'user_id' });
+
+    if (statsError) {
+      return res.status(500).json({ message: statsError.message || 'Failed to update exam preference' });
+    }
+
+    res.json({ success: true, selectedExam });
+  } catch (error) {
+    console.error('updateExamPreference error:', error.message);
+    res.status(500).json({ message: 'Failed to update exam preference' });
   }
 };
 
@@ -77,70 +260,84 @@ export const googleAuth = async (req, res) => {
   try {
     const { idToken, accessToken } = req.body;
 
-    let authResponse;
-    if (idToken) {
-      authResponse = await supabase.auth.signInWithIdToken({
-        provider: 'google',
-        token: idToken,
+    if (!idToken && !accessToken) {
+      return res.status(400).json({ message: 'accessToken or idToken is required' });
+    }
+
+    if (!supabase) {
+      return res.status(503).json({ message: 'Authentication service is not configured.' });
+    }
+
+    let user = null;
+    let token = null;
+
+    try {
+      if (idToken) {
+        const authResponse = await supabase.auth.signInWithIdToken({
+          provider: 'google',
+          token: idToken,
+        });
+        if (authResponse?.error) {
+          return res.status(401).json({ message: authResponse.error.message });
+        }
+        user = authResponse.data?.user;
+        token = authResponse.data?.session?.access_token;
+      } else if (accessToken) {
+        const authResponse = await supabase.auth.getUser(accessToken);
+        if (authResponse?.error) {
+          return res.status(401).json({ message: authResponse.error.message });
+        }
+        user = authResponse.data?.user;
+        token = accessToken;
+      }
+    } catch (err) {
+      console.error('Supabase Google auth request failed:', err.message);
+      return res.status(503).json({
+        message: 'Authentication service is temporarily unavailable. Please try again later.',
       });
-    } else if (accessToken) {
-      // This is less common for Supabase direct backend auth but supported in some flows
-      authResponse = await supabase.auth.getUser(accessToken);
     }
 
-    if (authResponse?.error) {
-      return res.status(401).json({ message: authResponse.error.message });
+    if (!user || !token) {
+      return res.status(401).json({ message: 'Unable to authenticate user with Google credentials.' });
     }
 
-    const { data: { user, session } } = authResponse;
-    
-    // Check if user exists in user_stats
-    const { data: stats, error: statsError } = await supabase
-      .from('user_stats')
-      .select('user_id')
-      .eq('user_id', user.id)
-      .single();
+    let stats = null;
+    try {
+      const { data } = await supabase
+        .from('user_stats')
+        .select('selected_exam')
+        .eq('user_id', user.id)
+        .maybeSingle();
+      stats = data;
+    } catch {
+      // Non-blocking
+    }
 
-    const isNewUser = (statsError && statsError.code === 'PGRST116');
+    const isNewUser = !stats?.selected_exam;
+    const userName =
+      user.user_metadata?.full_name ||
+      user.user_metadata?.name ||
+      user.email?.split('@')[0] ||
+      'Student';
 
     res.json({
       _id: user.id,
-      name: user.user_metadata?.full_name || user.user_metadata?.name,
+      name: userName,
       email: user.email,
-      token: session?.access_token || accessToken,
-      isNewUser
+      token,
+      selectedExam: stats?.selected_exam || null,
+      isNewUser,
     });
 
-    // Send welcome email for new Google users
-    if (isNewUser) {
-      sendWelcomeEmail(user.email, user.user_metadata?.full_name || user.user_metadata?.name);
+    if (isNewUser && user.email) {
+      try {
+        sendWelcomeEmail(user.email, userName);
+      } catch {
+        // Non-blocking
+      }
     }
   } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-};
-
-export const updateExamPreference = async (req, res) => {
-  try {
-    const userId = req.user.id;
-    const { selectedExam } = req.body;
-
-    if (!selectedExam) {
-      return res.status(400).json({ message: 'selectedExam is required' });
-    }
-
-    // Update in user_stats table
-    const { error: statsError } = await supabase
-      .from('user_stats')
-      .upsert({ 
-        user_id: userId, 
-        selected_exam: selectedExam 
-      }, { onConflict: 'user_id' });
-
-    if (statsError) throw statsError;
-
-    res.json({ success: true, selectedExam });
-  } catch (error) {
-    res.status(500).json({ message: error.message });
+    console.error('googleAuth error:', error.message);
+    res.status(500).json({ message: 'Internal server error during Google authentication' });
   }
 };

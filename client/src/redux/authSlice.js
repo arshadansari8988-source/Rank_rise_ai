@@ -1,8 +1,5 @@
 import { createSlice } from '@reduxjs/toolkit';
 
-// NOTE FOR SUPABASE: Run this SQL if the column doesn't exist yet:
-// ALTER TABLE profiles ADD COLUMN IF NOT EXISTS selected_exam TEXT DEFAULT NULL;
-
 const storedUser = localStorage.getItem('user');
 const parsedUser = storedUser ? JSON.parse(storedUser) : null;
 

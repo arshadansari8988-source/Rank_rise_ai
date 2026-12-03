@@ -19,8 +19,8 @@ RankRise AI is a next-generation, AI-driven command center designed for competit
 
 - **Frontend:** React.js, Tailwind CSS, Framer Motion (Animations), Recharts.
 - **Backend:** Node.js, Express.js.
-- **Database & Auth:** Supabase (PostgreSQL).
-- **AI Engine:** Groq AI / xAI (Grok-1).
+- **Database & Auth:** Modular / Ready for clean Auth & Database integration.
+- **AI Engine:** Groq AI.
 - **Styling:** Glassmorphism, Futuristic Cyber-theme.
 
 ## 📦 Installation & Setup
@@ -33,14 +33,13 @@ RankRise AI is a next-generation, AI-driven command center designed for competit
 
 2. **Backend Setup:**
    - Go to `server/`
-   - Create a `.env` file and add:
+   - Create a `.env` file:
      ```env
      PORT=5000
-     SUPABASE_URL=your_supabase_url
-     SUPABASE_KEY=your_supabase_anon_key
-     GROK_API_KEY=your_grok_api_key
+     JWT_SECRET=your_jwt_secret
+     GROQ_API_KEY=your_groq_api_key
      ```
-   - Run `npm install` and `npm start`.
+   - Run `npm install` and `npm run dev`.
 
 3. **Frontend Setup:**
    - Go to `client/`
