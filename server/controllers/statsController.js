@@ -1,4 +1,5 @@
 import { supabase } from '../config/supabase.js';
+import { normalizeExamId } from '../config/examConfig.js';
 
 const isProduction = () => process.env.NODE_ENV === 'production';
 
@@ -326,12 +327,17 @@ export const recordTestResult = async (userId, testRecord) => {
       const { error: insertErr } = await supabase.from('test_results').insert([
         {
           user_id: userId,
-          exam: testRecord.exam || 'General',
-          subject: testRecord.subject || 'General',
+          exam: normalizeExamId(testRecord.exam || testRecord.examId) || 'general',
+          subject: testRecord.subject || 'Mixed',
+          test_type: testRecord.test_type || testRecord.testType || 'practice',
           score: testRecord.score,
           total: testRecord.total,
+          correct: testRecord.correct ?? 0,
+          wrong: testRecord.wrong ?? 0,
+          skipped: testRecord.skipped ?? 0,
           accuracy: testRecord.accuracy,
           time_taken: String(testRecord.time_taken ?? ''),
+          topic_breakdown: testRecord.topic_breakdown || testRecord.topicBreakdown || [],
         },
       ]);
       if (insertErr) throw insertErr;
@@ -417,20 +423,28 @@ export const getTestHistory = async (req, res) => {
   try {
     const userId = req.user?.id;
     if (!userId) return res.status(401).json({ message: 'Not authorized' });
+    const examFilter = normalizeExamId(req.query.exam);
 
     if (!isProduction() && userId === 'demo-user-id') {
-      return res.json(demoHistory);
+      const list = examFilter
+        ? demoHistory.filter((h) => normalizeExamId(h.exam) === examFilter)
+        : demoHistory;
+      return res.json(list);
     }
 
     if (isProduction()) {
       if (!supabase) return res.status(503).json({ message: 'Database service unavailable' });
 
-      const { data, error } = await supabase
+      let query = supabase
         .from('test_results')
         .select('*')
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
-        .limit(10);
+        .limit(50);
+
+      if (examFilter) query = query.eq('exam', examFilter);
+
+      const { data, error } = await query;
 
       if (error) {
         return res.status(500).json({ message: 'Failed to fetch test history' });
@@ -439,20 +453,24 @@ export const getTestHistory = async (req, res) => {
     }
 
     if (supabase) {
-      const { data, error } = await safeDbCall(
-        supabase
-          .from('test_results')
-          .select('*')
-          .eq('user_id', userId)
-          .order('created_at', { ascending: false })
-          .limit(10),
-        600
-      );
+      let query = supabase
+        .from('test_results')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(50);
+
+      if (examFilter) query = query.eq('exam', examFilter);
+
+      const { data, error } = await safeDbCall(query, 600);
       if (!error && Array.isArray(data) && data.length > 0) {
         return res.json(data);
       }
     }
-    return res.json(demoHistory);
+    const list = examFilter
+      ? demoHistory.filter((h) => normalizeExamId(h.exam) === examFilter)
+      : demoHistory;
+    return res.json(list);
   } catch (error) {
     if (isProduction()) {
       return res.status(500).json({ message: 'Failed to fetch test history' });

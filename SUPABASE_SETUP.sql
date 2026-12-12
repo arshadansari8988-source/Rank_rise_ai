@@ -26,10 +26,15 @@ CREATE TABLE IF NOT EXISTS public.test_results (
   user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
   exam TEXT NOT NULL,
   subject TEXT NOT NULL,
+  test_type TEXT DEFAULT 'practice',
   score INTEGER NOT NULL,
   total INTEGER NOT NULL,
+  correct INTEGER DEFAULT 0,
+  wrong INTEGER DEFAULT 0,
+  skipped INTEGER DEFAULT 0,
   accuracy INTEGER NOT NULL,
   time_taken TEXT,
+  topic_breakdown JSONB DEFAULT '[]'::jsonb,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 

@@ -12,6 +12,15 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import FuturisticButton from '../components/FuturisticButton';
 import { EXAMS } from './ExamCatalog';
+import { normalizeExamId } from '../config/examConfig';
+import {
+  selectResultsByExam,
+  selectWeakTopicsByExam,
+  selectSubjectStatsByExam,
+  selectReadinessByExam,
+  setResults,
+  computeWeakTopics,
+} from '../redux/testResultsSlice';
 
 const containerVariants = {
   hidden: { opacity: 0 },
@@ -32,21 +41,26 @@ const itemVariants = {
 
 const WeaknessDetection = () => {
   const { user, token } = useSelector(s => s.auth);
-  const { results, weakTopics, subjectStats } = useSelector(s => s.testResults);
+  const selectedExam = normalizeExamId(user?.selectedExam);
+  const examObj = EXAMS.find(e => e.id === selectedExam);
+  const [testTypeFilter, setTestTypeFilter] = useState('all');
+
+  const results = useSelector(s => selectResultsByExam(s, selectedExam, testTypeFilter));
+  const weakTopics = useSelector(s => selectWeakTopicsByExam(s, selectedExam, testTypeFilter));
+  const subjectStats = useSelector(s => selectSubjectStatsByExam(s, selectedExam, testTypeFilter));
+  const readiness = useSelector(s => selectReadinessByExam(s, selectedExam));
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const selectedExam = user?.selectedExam || null;
-  const examObj = EXAMS.find(e => e.id === selectedExam);
 
   const [aiAnalysis, setAiAnalysis] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
   const [fetchingHistory, setFetchingHistory] = useState(false);
 
   const fetchHistory = async () => {
-    if (!token) return;
+    if (!token || !selectedExam) return;
     setFetchingHistory(true);
     try {
-      const { data } = await api.get('/api/stats/history');
+      const { data } = await api.get('/api/stats/history', { params: { exam: selectedExam } });
       
       const mappedData = data.map(r => ({
         ...r,
@@ -54,8 +68,8 @@ const WeaknessDetection = () => {
         timeTaken: r.time_taken
       }));
 
-      dispatch({ type: 'testResults/setResults', payload: mappedData });
-      dispatch({ type: 'testResults/computeWeakTopics' });
+      dispatch(setResults(mappedData));
+      dispatch(computeWeakTopics(selectedExam));
     } catch (err) {
       console.error('Failed to fetch history:', err);
     } finally {
@@ -64,13 +78,11 @@ const WeaknessDetection = () => {
   };
 
   useEffect(() => {
+    setAiAnalysis('');
     if (results.length === 0) fetchHistory();
-  }, [token]);
+  }, [token, selectedExam]);
 
-  // Compute Overall Readiness
-  const avgAccuracy = results.length > 0 
-    ? Math.round(results.reduce((acc, r) => acc + r.accuracy, 0) / results.length)
-    : 0;
+  const avgAccuracy = readiness;
 
   const getStatusColor = (score) => {
     if (score < 40) return 'text-rose-400';
@@ -90,7 +102,7 @@ const WeaknessDetection = () => {
 
       setAiAnalysis(data.analysis);
     } catch (err) {
-      setAiAnalysis('Neural decryption failed. Matrix re-synchronization required.');
+      setAiAnalysis('Could not load AI analysis. Please try again.');
     } finally {
       setAnalyzing(false);
     }
@@ -103,7 +115,7 @@ const WeaknessDetection = () => {
         <Topbar /><Sidebar />
         <main className="pl-72 pt-28 p-8 flex flex-col items-center justify-center min-h-[80vh]">
           <Loader2 className="w-12 h-12 text-primary animate-spin" />
-          <p className="mt-4 text-slate-500 font-black uppercase tracking-widest text-xs">Synchronizing Neural History...</p>
+          <p className="mt-4 text-slate-500 font-black uppercase tracking-widest text-xs">Loading your test history...</p>
         </main>
       </div>
     );
@@ -122,13 +134,13 @@ const WeaknessDetection = () => {
             <div className="absolute inset-0 bg-gradient-to-br from-primary/10 to-transparent" />
             <Search size={48} className="relative z-10" />
           </motion.div>
-          <h1 className="text-4xl font-black text-white tracking-tighter uppercase mb-4">No Neural Data Found</h1>
+          <h1 className="text-4xl font-black text-white tracking-tighter uppercase mb-4">No {examObj?.name || ''} Tests Yet</h1>
           <p className="text-slate-500 font-medium max-w-md mb-10 leading-relaxed">
-            Initialize an AI Synthetic Test or a full Mock Simulation to populate your weakness detection matrix.
+            No {examObj?.name || ''} tests yet. Take a practice test or mock exam to see your performance.
           </p>
           <div className="flex gap-6">
             <FuturisticButton onClick={() => navigate('/test-gen')}>
-              <Brain size={20} /> Initialize Test
+              <Brain size={20} /> Start Practice Test
             </FuturisticButton>
             <button onClick={() => navigate('/simulator')} className="px-10 py-3.5 bg-white/5 border border-white/10 hover:border-white/20 rounded-2xl font-black text-xs uppercase tracking-widest text-slate-400 transition-all">
               Launch Simulator
@@ -156,13 +168,13 @@ const WeaknessDetection = () => {
                 <div className="w-12 h-12 rounded-2xl bg-primary flex items-center justify-center shadow-[0_0_20px_rgba(var(--color-primary-rgb),0.4)]">
                    <ShieldAlert className="text-white w-7 h-7" />
                 </div>
-                <h1 className="text-4xl font-black tracking-tighter text-white uppercase">Precision Analysis</h1>
+                <h1 className="text-4xl font-black tracking-tighter text-white uppercase">Your Performance</h1>
               </div>
               <p className="text-primary font-black tracking-widest text-[10px] uppercase ml-1 opacity-80 flex items-center gap-2">
-                <Sparkles size={14} className="animate-pulse" /> Synced with {results.length} Data Packets · Iteration 0.4.1
+                <Sparkles size={14} className="animate-pulse" /> {examObj?.name || 'Exam'} · Based on {results.length} {results.length === 1 ? 'test' : 'tests'}
               </p>
             </div>
-            {examObj && <span className="px-6 py-2 bg-primary/10 border border-primary/20 rounded-full text-[10px] font-black text-primary tracking-[0.2em] uppercase backdrop-blur-xl">{examObj.name} Logic Node</span>}
+            {examObj && <span className="px-6 py-2 bg-primary/10 border border-primary/20 rounded-full text-[10px] font-black text-primary tracking-[0.2em] uppercase backdrop-blur-xl">{examObj.name}</span>}
           </motion.div>
 
           {/* TOP ROW: Readiness + Subject Stats */}
@@ -187,8 +199,8 @@ const WeaknessDetection = () => {
                     <span className="text-[10px] text-slate-500 uppercase tracking-[0.3em] font-black mt-1">Readiness</span>
                   </div>
                 </div>
-                <h3 className="text-2xl font-black text-white uppercase tracking-tighter mb-2">Matrix Stability</h3>
-                <p className="text-xs text-slate-500 font-bold uppercase tracking-widest leading-relaxed">Integrated accuracy across cumulative neural attempts.</p>
+                <h3 className="text-2xl font-black text-white uppercase tracking-tighter mb-2">Overall Accuracy</h3>
+                <p className="text-xs text-slate-500 font-bold uppercase tracking-widest leading-relaxed" title="Formula: sum(accuracy * weight) / sum(weight), where recent tests have higher weight">Weighted toward recent tests</p>
               </motion.div>
             </motion.div>
 
@@ -199,7 +211,7 @@ const WeaknessDetection = () => {
                 </div>
                 <h3 className="text-xl font-black text-white uppercase tracking-tighter mb-10 flex items-center gap-3">
                    <div className="p-2.5 bg-primary/10 rounded-xl"><BarChart3 className="text-primary" size={20} /></div>
-                   Node Performance Metrics
+                   Subject Performance
                 </h3>
                 <div className="space-y-8">
                   {Object.entries(subjectStats)
@@ -210,7 +222,7 @@ const WeaknessDetection = () => {
                         <div key={subj} className="space-y-3 group">
                           <div className="flex justify-between items-end">
                             <div className="flex flex-col">
-                               <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1 group-hover:text-primary transition-colors">Neural Branch</span>
+                               <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1 group-hover:text-primary transition-colors">Subject</span>
                                <span className="text-lg font-black text-white tracking-tight leading-none">{subj}</span>
                             </div>
                             <span className={`text-2xl font-black ${getStatusColor(acc)} tracking-tighter`}>{acc}%</span>
@@ -227,7 +239,7 @@ const WeaknessDetection = () => {
                             />
                           </div>
                           <div className="flex justify-between text-[9px] font-black text-slate-500 uppercase tracking-[0.2em] opacity-80 pt-1">
-                            <span>{stats.total} Vectors Processed</span>
+                            <span>{stats.total} Questions Answered</span>
                             <span>{stats.correct} Correct · {stats.wrong} Loss · {stats.skipped} Neutral</span>
                           </div>
                         </div>
@@ -238,13 +250,13 @@ const WeaknessDetection = () => {
             </motion.div>
           </div>
 
-          {/* WEAK TOPICS GRID */}
+          {/* WEAK TOPICS GRID *+/}
           <div className="space-y-6">
             <motion.div variants={itemVariants} className="flex items-center gap-3 px-2">
                <div className="w-10 h-10 rounded-xl bg-rose-500/10 flex items-center justify-center border border-rose-500/20">
                   <AlertCircle className="text-rose-500" size={24} />
                </div>
-               <h2 className="text-2xl font-black text-white tracking-tighter uppercase">Critical Volatility Nodes</h2>
+               <h2 className="text-2xl font-black text-white tracking-tighter uppercase">Topics That Need Practice</h2>
             </motion.div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
               {weakTopics.filter(t => t.accuracy < 75).map((topic, i) => (
@@ -267,7 +279,7 @@ const WeaknessDetection = () => {
                   <h4 className="text-2xl font-black text-white tracking-tighter mb-6 group-hover:text-primary transition-colors">{topic.topic}</h4>
                   <div className="space-y-4 mb-8">
                     <div className="flex justify-between items-end">
-                      <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Node Accuracy</span>
+                      <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Accuracy</span>
                       <span className={`text-xl font-black ${getStatusColor(topic.accuracy)}`}>{topic.accuracy}%</span>
                     </div>
                     <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
@@ -280,7 +292,7 @@ const WeaknessDetection = () => {
                     <div className="flex justify-between text-[9px] font-black text-slate-600 uppercase tracking-widest">
                       <span>{topic.totalAttempts} Iterations</span>
                       <span className="flex items-center gap-1">
-                        Trend: <Minus size={12} /> Stable Link
+                        Trend: <Minus size={12} /> Steady
                       </span>
                     </div>
                   </div>
@@ -307,7 +319,7 @@ const WeaknessDetection = () => {
                   </div>
                   <div>
                     <h3 className="text-2xl font-black text-white uppercase tracking-tighter">Strategic Synthesis</h3>
-                    <p className="text-slate-500 font-medium text-sm mt-1">High-level improvement vector generated from test history matrix.</p>
+                    <p className="text-slate-500 font-medium text-sm mt-1">Personalized tips based on your test history.</p>
                   </div>
                 </div>
                 {!aiAnalysis && (
@@ -361,9 +373,9 @@ const WeaknessDetection = () => {
                       {res.source === 'mock' ? <Layout size={28} /> : <Brain size={28} />}
                     </div>
                     <div>
-                      <h5 className="text-xl font-black text-white tracking-tight">{res.subject || 'Full Module Simulation'}</h5>
+                      <h5 className="text-xl font-black text-white tracking-tight">{res.subject || 'Full Mock Exam'}</h5>
                       <p className="text-[10px] text-slate-500 font-black uppercase tracking-[0.2em] mt-1">
-                        {res.source === 'mock' ? 'Mock Simulation' : 'Synthetic Test'} · Node Link: {new Date(res.date).toLocaleDateString()}
+                        {res.source === 'mock' ? 'Mock Exam' : 'Practice Test'} · Date: {new Date(res.date).toLocaleDateString()}
                       </p>
                     </div>
                   </div>
@@ -390,7 +402,7 @@ const WeaknessDetection = () => {
             {[
               { label: 'Trajectory Plan', icon: <Calendar />, path: '/revision', color: 'primary' },
               { label: 'Stability Practice', icon: <Target />, path: '/test-gen', color: 'purple' },
-              { label: 'Full Diagnostic', icon: <Zap />, path: '/simulator', color: 'amber' }
+              { label: 'Full Mock Exam', icon: <Zap />, path: '/simulator', color: 'amber' }
             ].map((action, i) => (
               <motion.button 
                 key={i}

@@ -62,7 +62,7 @@ const ExamCatalog = ({ isModal = false, onClose, onSaved }) => {
       }
       dispatch(setSelectedExam(selected));
       if (isModal) {
-        setToast('Neural Link Established');
+        setToast('Exam selected');
         setTimeout(() => { setToast(''); if (onSaved) onSaved(); if (onClose) onClose(); }, 1500);
       } else {
         navigate('/dashboard');
@@ -93,7 +93,7 @@ const ExamCatalog = ({ isModal = false, onClose, onSaved }) => {
             {isModal ? 'Adjust Trajectory' : 'Define your path'}
           </h1>
           <p className="text-slate-500 font-medium text-lg max-w-2xl mx-auto">
-            Select a target neural sector. All AI simulations and mentorship will align with this trajectory.
+            Select your target exam. All practice tests and AI help will be tailored to it.
           </p>
         </motion.div>
 
@@ -151,11 +151,11 @@ const ExamCatalog = ({ isModal = false, onClose, onSaved }) => {
           >
             {saving ? (
                <div className="flex items-center gap-3">
-                  <Zap className="animate-spin" size={20} /> Establishing Link...
+                  <Zap className="animate-spin" size={20} /> Saving...
                </div>
             ) : (
                <div className="flex items-center gap-3">
-                  {isModal ? 'Finalize Protocol' : 'Sync Interface'} <ArrowRight size={20} />
+                  {isModal ? 'Confirm Exam' : 'Save & Continue'} <ArrowRight size={20} />
                </div>
             )}
           </FuturisticButton>

@@ -103,13 +103,13 @@ const ExamSimulator = () => {
       setTimeLeft((data.duration || config.duration) * 60);
       setScreen(SCREEN.EXAM);
     } catch (err) {
-      setError(err.response?.data?.error || 'Neural link failed. Attempt re-sync.');
+      setError(err.response?.data?.error || 'Something went wrong. Please try again.');
       setScreen(SCREEN.SETUP);
     }
   };
 
   const handleSubmitExam = (auto = false) => {
-    if (!auto && !window.confirm('Matrix finalization will terminate the neural link. Proceed?')) return;
+    if (!auto && !window.confirm("Submit your exam now? You won't be able to change your answers.")) return;
     clearInterval(timerRef.current);
     setScreen(SCREEN.RESULTS);
   };
@@ -209,7 +209,7 @@ const ExamSimulator = () => {
       });
       setAnalysisHTML(data.analysisHTML);
     } catch (err) {
-      setAnalysisHTML('<p class="text-rose-400">Failed to generate AI analysis. Link unstable.</p>');
+      setAnalysisHTML('<p class="text-rose-400">Could not generate AI analysis. Please try again.</p>');
     } finally {
       setAnalysisLoading(false);
     }
@@ -226,8 +226,8 @@ const ExamSimulator = () => {
                <Activity className="text-rose-500 w-8 h-8" />
             </div>
             <div>
-              <h1 className="text-4xl font-black tracking-tighter text-white uppercase leading-none">Simulation Deck</h1>
-              {examObj && <p className="text-rose-500 font-black tracking-widest text-[10px] uppercase ml-1 opacity-80 mt-1">Full Mock Sync: {examObj.name}</p>}
+              <h1 className="text-4xl font-black tracking-tighter text-white uppercase leading-none">Mock Exam</h1>
+              {examObj && <p className="text-rose-500 font-black tracking-widest text-[10px] uppercase ml-1 opacity-80 mt-1">Mock Exam: {examObj.name}</p>}
             </div>
           </motion.div>
 
@@ -247,8 +247,8 @@ const ExamSimulator = () => {
           <motion.div variants={itemVariants} className="glass-card p-10 rounded-[3rem] border-white/10 inner-glow holographic-hover space-y-10">
             <div className="grid grid-cols-3 gap-6">
               {[
-                { label: 'Complexity Nodes', value: config.totalQ, icon: <BrainCircuit size={14} /> },
-                { label: 'Sync Duration', value: `${config.duration}m`, icon: <Clock size={14} /> },
+                { label: 'Total Questions', value: config.totalQ, icon: <BrainCircuit size={14} /> },
+                { label: 'Duration', value: `${config.duration}m`, icon: <Clock size={14} /> },
                 { label: 'Marking Logic', value: `+${config.marking.correct}/${config.marking.wrong}`, icon: <Zap size={14} /> },
               ].map(item => (
                 <div key={item.label} className="bg-black/40 border border-white/5 rounded-2xl p-6 text-center inner-glow group hover:border-primary/30 transition-all">
@@ -260,7 +260,7 @@ const ExamSimulator = () => {
             </div>
 
             <div className="space-y-4">
-              <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] ml-2">Select Neural Sector</label>
+              <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] ml-2">Select Exam</label>
               <div className="flex flex-wrap gap-3">
                 {config.sections.map(s => (
                   <button key={s} onClick={() => setSelectedSection(s)}
@@ -277,14 +277,14 @@ const ExamSimulator = () => {
                 {[10, 20, 30].filter(n => n <= config.totalQ).map(n => (
                   <button key={n} onClick={() => setNumQuestions(n)}
                     className={`py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all border ${numQuestions === n ? 'bg-primary/20 border-primary text-primary shadow-[0_0_10px_rgba(var(--color-primary-rgb),0.2)]' : 'bg-black/40 border-white/10 text-slate-500 hover:border-white/30'}`}>
-                    {n} Nodes
+                    {n} Questions
                   </button>
                 ))}
               </div>
             </div>
 
             <FuturisticButton onClick={handleStartExam} className="w-full py-5 text-xl bg-rose-600 hover:bg-rose-500 shadow-[0_0_30px_rgba(225,29,72,0.4)]">
-               Initiate Full Mock Protocol
+               Start Mock Exam
             </FuturisticButton>
           </motion.div>
         </motion.div>
@@ -309,8 +309,8 @@ const ExamSimulator = () => {
         <Activity size={60} className="text-rose-500 absolute" />
       </motion.div>
       <div className="text-center mt-12 relative z-10">
-        <h2 className="text-3xl font-black text-white uppercase tracking-tighter mb-4">Neural Synchronization...</h2>
-        <p className="text-slate-500 font-black uppercase tracking-[0.3em] text-[10px] max-w-sm leading-relaxed mx-auto">Establishing high-fidelity simulation link. Matrix alignment 84% complete. Do not disconnect.</p>
+        <h2 className="text-3xl font-black text-white uppercase tracking-tighter mb-4">Preparing Your Exam...</h2>
+        <p className="text-slate-500 font-black uppercase tracking-[0.3em] text-[10px] max-w-sm leading-relaxed mx-auto">Setting up your mock exam. Almost ready. Do not disconnect.</p>
       </div>
     </div>
   );
@@ -332,7 +332,7 @@ const ExamSimulator = () => {
              </div>
              <div className="hidden sm:block">
                 <span className="font-black text-xs text-white uppercase tracking-widest">{mockData.title}</span>
-                <p className="text-[8px] font-black text-slate-500 uppercase tracking-widest">Active Simulation Stream</p>
+                <p className="text-[8px] font-black text-slate-500 uppercase tracking-widest">Exam in Progress</p>
              </div>
           </div>
 
@@ -363,7 +363,7 @@ const ExamSimulator = () => {
                   setMarkedForReview(s);
                 }} className={`text-[9px] px-5 py-2 rounded-full font-black uppercase tracking-widest border transition-all flex items-center gap-2 ${markedForReview.has(activeQ) ? 'bg-amber-500/20 border-amber-500 text-amber-400' : 'border-white/10 text-slate-500 hover:border-white/30'}`}>
                    {markedForReview.has(activeQ) ? <Activity size={12} /> : <Play size={12} className="rotate-[-90deg]" />}
-                   {markedForReview.has(activeQ) ? 'Flagged for Review' : 'Flag Logic Node'}
+                   {markedForReview.has(activeQ) ? 'Flagged for Review' : 'Flag for Review'}
                 </button>
               </div>
               <h3 className="text-2xl font-black text-white tracking-tighter leading-tight mb-12">{q.question}</h3>
@@ -380,11 +380,11 @@ const ExamSimulator = () => {
               <div className="flex justify-between mt-12 pt-8 border-t border-white/5">
                 <button disabled={activeQ === 0} onClick={() => setActiveQ(p => p - 1)}
                   className="px-10 py-4 bg-white/5 border border-white/5 rounded-2xl text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-white disabled:opacity-20 transition-all">
-                  Previous Link
+                  Previous
                 </button>
                 {activeQ < mockData.questions.length - 1
-                  ? <FuturisticButton onClick={() => setActiveQ(p => p + 1)} className="px-12 py-4">Next Node</FuturisticButton>
-                  : <FuturisticButton onClick={() => handleSubmitExam(false)} className="px-12 py-4 bg-rose-600 hover:bg-rose-500">Finalize Matrix</FuturisticButton>
+                  ? <FuturisticButton onClick={() => setActiveQ(p => p + 1)} className="px-12 py-4">Next Question</FuturisticButton>
+                  : <FuturisticButton onClick={() => handleSubmitExam(false)} className="px-12 py-4 bg-rose-600 hover:bg-rose-500">Submit Exam</FuturisticButton>
                 }
               </div>
             </motion.div>
@@ -392,7 +392,7 @@ const ExamSimulator = () => {
 
           {/* Palette sidebar */}
           <div className="w-80 shrink-0 border-l border-white/10 bg-black/40 backdrop-blur-3xl overflow-y-auto p-8 inner-glow">
-            <h4 className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] mb-8 flex items-center gap-2"><BarChart3 size={14} /> Neural Grid</h4>
+            <h4 className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] mb-8 flex items-center gap-2"><BarChart3 size={14} /> Question Palette</h4>
             <div className="grid grid-cols-4 gap-3 mb-10">
               {mockData.questions.map((_, i) => {
                 const attempted = answers[i] !== undefined;
@@ -411,9 +411,9 @@ const ExamSimulator = () => {
             </div>
             <div className="space-y-4 border-t border-white/5 pt-8">
               {[
-                { color: 'bg-emerald-500', label: 'Synced Node', sub: 'Answer submitted' },
-                { color: 'bg-amber-500', label: 'Flagged Node', sub: 'Review pending' },
-                { color: 'bg-white/10', label: 'Open Node', sub: 'Awaiting sync' },
+                { color: 'bg-emerald-500', label: 'Answered', sub: 'Answer saved' },
+                { color: 'bg-amber-500', label: 'Flagged', sub: 'Marked for review' },
+                { color: 'bg-white/10', label: 'Unanswered', sub: 'Not visited yet' },
               ].map(item => (
                 <div key={item.label} className="flex items-center gap-4 group">
                    <div className={`w-3 h-3 rounded-full ${item.color} group-hover:scale-125 transition-transform`} />
@@ -447,16 +447,16 @@ const ExamSimulator = () => {
               >
                 <Activity size={48} />
               </motion.div>
-              <h1 className="text-5xl font-black text-white tracking-tighter uppercase mb-2">Simulation Terminated</h1>
+              <h1 className="text-5xl font-black text-white tracking-tighter uppercase mb-2">Exam Submitted</h1>
               <p className="text-emerald-500 font-black uppercase tracking-[0.3em] text-sm mb-4 animate-pulse">Thank you for giving the test!</p>
               <p className="text-slate-500 font-black uppercase tracking-[0.3em] text-[10px] mb-12">{mockData.title} · Sector {selectedSection}</p>
               
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 mb-12">
                 {[
-                  { label: 'Neural Power', value: r.raw.toFixed(1), cls: 'text-primary' },
-                  { label: 'Sync Stability', value: `${r.accuracy}%`, cls: 'text-emerald-400' },
-                  { label: 'Correct Nodes', value: r.correct, cls: 'text-emerald-400' },
-                  { label: 'Data Loss', value: r.wrong, cls: 'text-rose-400' },
+                  { label: 'Total Score', value: r.raw.toFixed(1), cls: 'text-primary' },
+                  { label: 'Accuracy', value: `${r.accuracy}%`, cls: 'text-emerald-400' },
+                  { label: 'Correct Answers', value: r.correct, cls: 'text-emerald-400' },
+                  { label: 'Wrong Answers', value: r.wrong, cls: 'text-rose-400' },
                 ].map(stat => (
                   <div key={stat.label} className="bg-black/40 border border-white/5 rounded-3xl p-6 inner-glow group hover:border-primary/30 transition-all">
                     <p className="text-[10px] text-slate-500 font-black uppercase tracking-widest mb-2 group-hover:text-primary transition-colors">{stat.label}</p>
@@ -472,7 +472,7 @@ const ExamSimulator = () => {
                   </div>
                   <div>
                     <p className="text-xl font-black text-white tracking-tighter uppercase">Volatile Patterns Detected</p>
-                    <p className="text-xs text-slate-500 font-medium leading-relaxed max-w-md">Your performance data has been pushed to the central neural mainframe for weakness identification.</p>
+                    <p className="text-xs text-slate-500 font-medium leading-relaxed max-w-md">Your results have been saved to help identify your weak topics.</p>
                   </div>
                 </div>
                 <FuturisticButton onClick={() => navigate('/weakness')} className="px-10 py-4 whitespace-nowrap">
@@ -483,7 +483,7 @@ const ExamSimulator = () => {
 
             {/* Answer review */}
             <div className="space-y-6">
-               <motion.h2 variants={itemVariants} className="text-2xl font-black text-white tracking-tighter uppercase px-4 flex items-center gap-3"><Play size={20} className="text-rose-500 rotate-90" /> Neural Playback</motion.h2>
+               <motion.h2 variants={itemVariants} className="text-2xl font-black text-white tracking-tighter uppercase px-4 flex items-center gap-3"><Play size={20} className="text-rose-500 rotate-90" /> Answer Review</motion.h2>
                <div className="space-y-4">
                 {mockData.questions.map((q, i) => {
                   const ua = answers[i];
@@ -508,7 +508,7 @@ const ExamSimulator = () => {
                           <p className="text-lg font-black text-white tracking-tight leading-snug">{i + 1}. {q.question}</p>
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-[10px] font-black uppercase tracking-widest">
                             {ua !== undefined && <p>Selection: <span className={correct ? 'text-emerald-400' : 'text-rose-400'}>{q.options[ua]}</span></p>}
-                            {!correct && <p>Node Logic: <span className="text-emerald-400">{q.options[q.correct]}</span></p>}
+                            {!correct && <p>Correct Answer: <span className="text-emerald-400">{q.options[q.correct]}</span></p>}
                           </div>
                           <div className="p-5 bg-white/5 rounded-2xl border border-white/5">
                              <p className="text-[10px] text-primary/80 font-black uppercase tracking-widest mb-2 flex items-center gap-2"><Zap size={14} /> Extraction Summary</p>
@@ -526,17 +526,17 @@ const ExamSimulator = () => {
               <button onClick={() => { setScreen(SCREEN.SETUP); setMockData(null); }}
                 className="py-6 bg-white/5 border border-white/10 hover:border-rose-500/50 hover:bg-rose-500/5 rounded-[2.5rem] font-black uppercase tracking-widest text-[10px] text-slate-500 hover:text-white transition-all flex flex-col items-center gap-3 group">
                 <Play size={24} className="group-hover:rotate-180 transition-transform duration-500" />
-                Initialize New Mock
+                Start New Mock Exam
               </button>
               <button onClick={handleAnalyzeExam}
                 className="py-6 bg-primary/10 border border-primary/20 hover:bg-primary/20 rounded-[2.5rem] font-black uppercase tracking-widest text-[10px] text-primary transition-all flex flex-col items-center gap-3 group">
                 <Activity size={24} className="group-hover:scale-125 transition-transform" />
-                Run AI Diagnostics
+                Get AI Feedback
               </button>
               <button onClick={() => navigate('/chat')}
                 className="py-6 bg-purple-500/10 border border-purple-500/20 hover:bg-purple-500/20 rounded-[2.5rem] font-black uppercase tracking-widest text-[10px] text-purple-400 transition-all flex flex-col items-center gap-3 group">
                 <MessageSquare size={24} className="group-hover:translate-y-[-5px] transition-transform" />
-                Contact Neural Mentor
+                Ask AI Mentor
               </button>
             </div>
 
@@ -558,7 +558,7 @@ const ExamSimulator = () => {
                     onClick={e => e.stopPropagation()}
                   >
                     <div className="flex items-center justify-between mb-10">
-                      <h2 className="text-2xl font-black text-primary uppercase tracking-tighter">AI Neural Diagnostics</h2>
+                      <h2 className="text-2xl font-black text-primary uppercase tracking-tighter">AI Performance Feedback</h2>
                       <button onClick={() => setShowAnalysis(false)} className="text-slate-500 hover:text-white transition-colors">
                         <XCircle size={32} />
                       </button>
@@ -569,7 +569,7 @@ const ExamSimulator = () => {
                            <motion.div animate={{ rotate: 360 }} transition={{ duration: 2, repeat: Infinity, ease: "linear" }}>
                               <Loader2 className="text-primary" size={48} />
                            </motion.div>
-                           <p className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em]">Synthesizing Performance Matrix...</p>
+                           <p className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em]">Analyzing your results...</p>
                         </div>
                       )
                       : <div className="prose prose-invert max-w-none text-sm [&_h3]:text-primary [&_h3]:font-black [&_h3]:uppercase [&_h3]:tracking-widest [&_strong]:text-white [&_p]:text-slate-400 [&_p]:leading-relaxed" dangerouslySetInnerHTML={{ __html: analysisHTML }} />

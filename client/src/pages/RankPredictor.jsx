@@ -12,13 +12,13 @@ import FuturisticButton from '../components/FuturisticButton';
 
 // ─── Exam-specific score field configs ────────────────────────────────────────
 const SCORE_FIELDS = {
-  jee:  [{ key: 'physics', label: 'Physics Node' }, { key: 'chemistry', label: 'Chemistry Node' }, { key: 'maths', label: 'Maths Node' }, { key: 'attempts', label: 'Frequency' }],
-  neet: [{ key: 'physics', label: 'Physics Node' }, { key: 'chemistry', label: 'Chemistry Node' }, { key: 'biology', label: 'Biology Node' }, { key: 'attempts', label: 'Frequency' }],
-  upsc: [{ key: 'gs1', label: 'GS Paper 1' }, { key: 'gs2', label: 'GS Paper 2' }, { key: 'gs3', label: 'GS Paper 3' }, { key: 'gs4', label: 'GS Paper 4' }, { key: 'essay', label: 'Essay Node' }, { key: 'optional', label: 'Optional Subject' }],
+  jee:  [{ key: 'physics', label: 'Physics' }, { key: 'chemistry', label: 'Chemistry' }, { key: 'maths', label: 'Maths' }, { key: 'attempts', label: 'Questions Attempted' }],
+  neet: [{ key: 'physics', label: 'Physics' }, { key: 'chemistry', label: 'Chemistry' }, { key: 'biology', label: 'Biology' }, { key: 'attempts', label: 'Questions Attempted' }],
+  upsc: [{ key: 'gs1', label: 'GS Paper 1' }, { key: 'gs2', label: 'GS Paper 2' }, { key: 'gs3', label: 'GS Paper 3' }, { key: 'gs4', label: 'GS Paper 4' }, { key: 'essay', label: 'Essay' }, { key: 'optional', label: 'Optional Subject' }],
   cat:  [{ key: 'varc', label: 'VARC Magnitude' }, { key: 'dilr', label: 'DILR Magnitude' }, { key: 'qa', label: 'QA Magnitude' }],
   gate: [{ key: 'subject', label: 'Subject Weight' }, { key: 'total', label: 'Raw Potential' }],
   ssc:  [{ key: 'tier1', label: 'Tier 1 Logic' }, { key: 'tier2', label: 'Tier 2 Logic' }],
-  ibps: [{ key: 'reasoning', label: 'Reasoning Flux' }, { key: 'english', label: 'Lexical Link' }, { key: 'quant', label: 'Numeric Core' }, { key: 'ga', label: 'System Knowledge' }],
+  ibps: [{ key: 'reasoning', label: 'Reasoning' }, { key: 'english', label: 'English' }, { key: 'quant', label: 'Quantitative Aptitude' }, { key: 'ga', label: 'General Awareness' }],
 };
 const DEFAULT_FIELDS = [{ key: 'overall', label: 'Overall Potency' }, { key: 'max', label: 'Capacity' }, { key: 'attempts', label: 'Iterations' }];
 
@@ -99,14 +99,14 @@ const RankPredictor = () => {
                 <div className="w-12 h-12 rounded-2xl bg-primary flex items-center justify-center shadow-[0_0_20px_rgba(var(--color-primary-rgb),0.4)]">
                    <TrendingUp className="text-white w-7 h-7" />
                 </div>
-                <h1 className="text-4xl font-black tracking-tighter text-white uppercase">Rank Projection</h1>
+                <h1 className="text-4xl font-black tracking-tighter text-white uppercase">Rank Predictor</h1>
               </div>
               {examObj ? (
                 <p className="text-primary font-black tracking-widest text-xs uppercase ml-1 opacity-80 flex items-center gap-2">
-                  <Sparkles size={14} className="animate-pulse" /> Analying: {examObj.name} Logic Node
+                  <Sparkles size={14} className="animate-pulse" /> Exam: {examObj.name}
                 </p>
               ) : (
-                <p className="text-slate-500 font-bold text-xs uppercase ml-1 opacity-80">Awaiting Exam Module Identification</p>
+                <p className="text-slate-500 font-bold text-xs uppercase ml-1 opacity-80">Select an exam to get started</p>
               )}
             </div>
           </motion.div>
@@ -118,8 +118,8 @@ const RankPredictor = () => {
                 <AlertCircle className="text-amber-500" />
               </div>
               <div>
-                <p className="text-white font-bold tracking-tight">Exam Module Missing</p>
-                <p className="text-slate-400 text-sm">Synchronize your profile in <Link to="/settings" className="text-amber-500 underline font-black">System Configurations</Link> to enable projection.</p>
+                <p className="text-white font-bold tracking-tight">No Exam Selected</p>
+                <p className="text-slate-400 text-sm">Select your exam in <Link to="/settings" className="text-amber-500 underline font-black">Settings</Link> to predict your rank.</p>
               </div>
             </motion.div>
           )}
@@ -134,7 +134,7 @@ const RankPredictor = () => {
               >
                 <div className="flex items-center gap-3 mb-8">
                    <Target size={24} className="text-primary" />
-                   <h3 className="text-xl font-black text-white uppercase tracking-tighter">Raw Input Nodes</h3>
+                   <h3 className="text-xl font-black text-white uppercase tracking-tighter">Enter Obtained Marks</h3>
                 </div>
                 <form onSubmit={handlePredict} className="space-y-6">
                   {fields.map(f => (
@@ -144,7 +144,7 @@ const RankPredictor = () => {
                         type="number"
                         value={scores[f.key] || ''}
                         onChange={e => handleChange(f.key, e.target.value)}
-                        placeholder="Node Capacity"
+                        placeholder="Enter marks"
                         className="w-full bg-black/40 border border-white/5 rounded-2xl px-5 py-3.5 text-white focus:border-primary/50 focus:ring-2 focus:ring-primary/20 focus:outline-none transition-all placeholder-slate-700 font-bold"
                       />
                     </div>
@@ -154,7 +154,7 @@ const RankPredictor = () => {
                     disabled={loading || Object.keys(scores).length === 0}
                     className="w-full mt-4"
                   >
-                    {loading ? 'Projecting Matrix...' : 'Compute Rank'}
+                    {loading ? 'Calculating...' : 'Predict Rank'}
                   </FuturisticButton>
                 </form>
               </motion.div>
@@ -188,8 +188,8 @@ const RankPredictor = () => {
                       </div>
                     </div>
                     <div className="text-center">
-                       <p className="text-white font-black uppercase tracking-[0.3em] mb-2">Simulating Matrix</p>
-                       <p className="text-xs text-slate-500 font-bold">Matching raw scores with historical {examObj?.name || 'module'} patterns…</p>
+                       <p className="text-white font-black uppercase tracking-[0.3em] mb-2">Calculating Your Rank</p>
+                       <p className="text-xs text-slate-500 font-bold">Comparing your scores with past {examObj?.name || 'exam'} trends…</p>
                     </div>
                   </motion.div>
                 ) : analysisHTML ? (
@@ -205,7 +205,7 @@ const RankPredictor = () => {
                        <div className="p-3 bg-primary/10 rounded-xl">
                           <BarChart3 size={24} className="text-primary" />
                        </div>
-                       <h3 className="text-2xl font-black text-white uppercase tracking-tighter">Synthetic Projection</h3>
+                       <h3 className="text-2xl font-black text-white uppercase tracking-tighter">Your Predicted Rank</h3>
                     </div>
                     <div
                       className="prose prose-invert max-w-none text-slate-300 leading-relaxed font-medium [&_h3]:text-primary [&_h3]:font-black [&_h3]:uppercase [&_h3]:tracking-widest [&_h3]:text-sm [&_h3]:mb-4 [&_strong]:text-white [&_ul]:space-y-2 [&_li]:text-sm"
@@ -219,10 +219,10 @@ const RankPredictor = () => {
                     className="glass-card p-8 rounded-[3rem] border-white/5 h-full relative overflow-hidden"
                   >
                     <div className="flex items-center justify-between mb-8 px-2">
-                       <h3 className="text-xl font-black text-white uppercase tracking-tighter">Mock Rank Progression</h3>
+                       <h3 className="text-xl font-black text-white uppercase tracking-tighter">Past Mock Test Ranks</h3>
                        <div className="flex items-center gap-2">
                           <div className="w-2 h-2 bg-primary rounded-full shadow-[0_0_8px_var(--color-primary)]" />
-                          <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Active Stream</span>
+                          <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Recent Tests</span>
                        </div>
                     </div>
                     <div className="h-[400px] w-full">

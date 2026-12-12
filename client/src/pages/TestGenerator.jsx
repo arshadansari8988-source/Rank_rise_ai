@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import FuturisticButton from '../components/FuturisticButton';
+import MathText from '../components/MathText';
+import ErrorBoundary from '../components/ErrorBoundary';
 import { EXAMS } from './ExamCatalog';
 import { addTestResult, computeWeakTopics } from '../redux/testResultsSlice';
 
@@ -118,17 +120,17 @@ const TestGenerator = () => {
       if (ext === 'txt') { setNotesText(await file.text()); }
       else if (ext === 'pdf') { setNotesText(await extractPdfText(file)); }
       else { setNotesImage(await toBase64(file)); setNotesMime(file.type); }
-    } catch (e) { setError('Matrix error: ' + e.message); }
+    } catch (e) { setError('Something went wrong: ' + e.message); }
     finally { setExtracting(false); }
   };
 
   const handleDrop = (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) handleFilePick(f); };
 
   const handleGenerateFromNotes = async () => {
-    setError(''); setLoadStep('📄 Decrypting Data Packets...');
+    setError(''); setLoadStep('📄 Reading your notes...');
     setScreen(SCREEN.LOADING);
     try {
-      setLoadStep('🧠 Synthesizing Neural Matrix...');
+      setLoadStep('🧠 Creating your practice test...');
       const { data } = await api.post('/api/ai/generate-test-from-notes', {
         notesText: notesText || undefined,
         notesImage: notesImage || undefined,
@@ -139,7 +141,7 @@ const TestGenerator = () => {
         focusArea: notesFocus,
         selectedExam: examObj?.name || selectedExam || undefined,
       });
-      setLoadStep('✅ Synchronized!');
+      setLoadStep('✅ Ready!');
       const test = data.test;
       test._extractedText = data.extractedText;
       setTestData(test);
@@ -148,7 +150,7 @@ const TestGenerator = () => {
       setTimeLeft((test.duration || notesQCount * 1.5) * 60);
       setScreen(SCREEN.TEST);
     } catch (err) {
-      setError(err.response?.data?.error || 'Neural link failed. Attempt re-sync.');
+      setError(err.response?.data?.error || 'Something went wrong. Please try again.');
       setScreen(SCREEN.CONFIG);
     }
   };
@@ -196,7 +198,7 @@ const TestGenerator = () => {
           })),
           topicBreakdown: computeTopicBreakdown(testData.questions, userAnswers),
         }));
-        dispatch(computeWeakTopics());
+        dispatch(computeWeakTopics(user?.selectedExam));
 
         // Database persistence
         try {
@@ -220,7 +222,7 @@ const TestGenerator = () => {
   const formatTime = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
   const handleGenerate = async () => {
-    setError(''); setLoadStep('🚀 Initializing Neural Forge...');
+    setError(''); setLoadStep('🚀 Creating your practice test...');
     setScreen(SCREEN.LOADING);
     try {
       const { data } = await api.post('/api/ai/generate-test', {
@@ -233,7 +235,7 @@ const TestGenerator = () => {
       setTimeLeft((data.duration || numQuestions * 1.5) * 60);
       setScreen(SCREEN.TEST);
     } catch (err) {
-      setError(err.response?.data?.error || 'Forge error. Attempting secondary link...');
+      setError(err.response?.data?.error || 'Something went wrong. Please try again.');
       setScreen(SCREEN.CONFIG);
     }
   };
@@ -247,15 +249,23 @@ const TestGenerator = () => {
   };
 
   const calcResults = () => {
-    if (!testData) return { correct: 0, wrong: 0, skipped: 0, score: 0, accuracy: 0 };
+    const questions = Array.isArray(testData?.questions) ? testData.questions : [];
+    if (questions.length === 0) return { correct: 0, wrong: 0, skipped: 0, score: 0, accuracy: 0 };
     let correct = 0, wrong = 0;
-    testData.questions.forEach((q, i) => {
+    questions.forEach((q, i) => {
       if (userAnswers[i] === undefined) return;
-      if (userAnswers[i] === q.correct) correct++;
+      const correctIdx = q.correctIndex ?? q.correct;
+      if (userAnswers[i] === correctIdx) correct++;
       else wrong++;
     });
-    const skipped = testData.questions.length - correct - wrong;
-    return { correct, wrong, skipped, score: correct * 4 - wrong, accuracy: Math.round((correct / testData.questions.length) * 100) };
+    const skipped = questions.length - correct - wrong;
+    return {
+      correct,
+      wrong,
+      skipped,
+      score: correct * 4 - wrong,
+      accuracy: Math.round((correct / questions.length) * 100),
+    };
   };
 
   const reset = () => { setScreen(SCREEN.CONFIG); setTestData(null); setUserAnswers({}); };
@@ -271,7 +281,7 @@ const TestGenerator = () => {
                <BrainCircuit className="text-white w-7 h-7" />
             </div>
             <div>
-              <h1 className="text-4xl font-black tracking-tighter text-white uppercase leading-none">Neural Forge</h1>
+              <h1 className="text-4xl font-black tracking-tighter text-white uppercase leading-none">Practice Tests</h1>
               {examObj && <p className="text-primary font-black tracking-widest text-[10px] uppercase ml-1 opacity-80 mt-1">Configuring Test for {examObj.name}</p>}
             </div>
           </motion.div>
@@ -292,7 +302,7 @@ const TestGenerator = () => {
           {/* Mode Selector */}
           <motion.div variants={itemVariants} className="flex p-1.5 bg-white/5 border border-white/10 rounded-3xl w-fit mx-auto backdrop-blur-2xl">
             {[
-              { id: MODES.SYLLABUS, label: 'Syllabus Node', icon: <BookOpen size={18} /> },
+              { id: MODES.SYLLABUS, label: 'From Syllabus', icon: <BookOpen size={18} /> },
               { id: MODES.NOTES, label: 'Data Packets', icon: <StickyNote size={18} /> },
             ].map(m => (
               <button key={m.id} onClick={() => setMode(m.id)}
@@ -312,7 +322,7 @@ const TestGenerator = () => {
             {mode === MODES.SYLLABUS ? (
               <div className="space-y-10">
                 <div className="space-y-4">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] ml-2">Neural Branch (Subject)</label>
+                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] ml-2">Subject</label>
                   <div className="flex flex-wrap gap-3">
                     {subjects.map(s => (
                       <button key={s} onClick={() => setSubject(s)}
@@ -352,7 +362,7 @@ const TestGenerator = () => {
                 <div className="flex items-center justify-between bg-black/40 border border-white/5 rounded-2xl p-6 inner-glow">
                   <div>
                     <p className="font-black text-xs text-white uppercase tracking-widest flex items-center gap-2"><Zap size={14} className="text-primary" /> Instant Feedback</p>
-                    <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest mt-1">Reveal neural solutions immediately after selection</p>
+                    <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest mt-1">Show answers and explanations immediately after each question</p>
                   </div>
                   <button onClick={() => setPracticeMode(!practiceMode)}
                     className={`w-14 h-7 rounded-full transition-all relative ${practiceMode ? 'bg-primary shadow-[0_0_15px_rgba(var(--color-primary-rgb),0.4)]' : 'bg-white/10'}`}>
@@ -361,7 +371,7 @@ const TestGenerator = () => {
                 </div>
 
                 <FuturisticButton onClick={handleGenerate} className="w-full py-5 text-xl">
-                   Initialize Forge Matrix
+                   Generate Test
                 </FuturisticButton>
               </div>
             ) : (
@@ -383,18 +393,18 @@ const TestGenerator = () => {
                     {notesFile ? (
                       <div className="space-y-2">
                         <p className="font-black text-xl text-white tracking-tight">{notesFile.name}</p>
-                        <p className="text-[10px] text-primary font-black uppercase tracking-[0.2em]">{(notesFile.size / 1024).toFixed(1)} KB · Packet Synchronized</p>
+                        <p className="text-[10px] text-primary font-black uppercase tracking-[0.2em]">{(notesFile.size / 1024).toFixed(1)} KB · File Ready</p>
                       </div>
                     ) : (
                       <div className="space-y-2">
-                        <p className="font-black text-xl text-white tracking-tighter uppercase">Sync Data Packet</p>
-                        <p className="text-[10px] text-slate-500 font-black uppercase tracking-[0.2em]">PDF, Image, or Text Nodes (Max 20MB)</p>
+                        <p className="font-black text-xl text-white tracking-tighter uppercase">Upload Your Notes</p>
+                        <p className="text-[10px] text-slate-500 font-black uppercase tracking-[0.2em]">PDF, Image, or Text Files (Max 20MB)</p>
                       </div>
                     )}
                   </label>
                   {notesFile && (
                     <button onClick={() => { setNotesFile(null); setNotesText(''); setNotesImage(null); }} className="mt-6 text-[10px] font-black text-rose-500 hover:text-rose-400 flex items-center gap-2 mx-auto uppercase tracking-widest transition-colors">
-                      <X size={14} /> Clear Node
+                      <X size={14} /> Remove File
                     </button>
                   )}
                 </div>
@@ -402,7 +412,7 @@ const TestGenerator = () => {
                 {(notesText || notesImage) && !extracting && (
                   <div className="bg-black/40 border border-white/5 rounded-2xl overflow-hidden inner-glow">
                     <button onClick={() => setShowPreview(!showPreview)} className="w-full flex items-center justify-between p-5 text-xs font-black uppercase tracking-[0.2em] hover:bg-white/5 transition-all text-slate-400 hover:text-primary">
-                      <span className="flex items-center gap-3"><FileText size={18} className="text-primary" /> {notesText ? 'Neural Extraction Success' : 'Visual Scan Pending'}</span>
+                      <span className="flex items-center gap-3"><FileText size={18} className="text-primary" /> {notesText ? 'Notes Read Successfully' : 'Processing File'}</span>
                       {showPreview ? <EyeOff size={18} /> : <Eye size={18} />}
                     </button>
                     {showPreview && notesText && (
@@ -416,7 +426,7 @@ const TestGenerator = () => {
                 {extracting && (
                   <div className="flex items-center justify-center gap-4 p-5 bg-primary/10 rounded-2xl border border-primary/20 animate-pulse">
                     <Loader2 className="animate-spin text-primary" size={20} />
-                    <p className="text-xs font-black text-primary uppercase tracking-[0.2em]">Running Neural Scan...</p>
+                    <p className="text-xs font-black text-primary uppercase tracking-[0.2em]">Reading your notes...</p>
                   </div>
                 )}
 
@@ -428,7 +438,7 @@ const TestGenerator = () => {
                     </select>
                   </div>
                   <div className="space-y-3">
-                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] ml-2">Node Count</label>
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] ml-2">Number of Questions</label>
                     <select value={notesQCount} onChange={(e) => setNotesQCount(parseInt(e.target.value))} className="w-full bg-black/40 border border-white/10 rounded-xl px-5 py-3 text-xs font-black uppercase tracking-widest text-white outline-none focus:border-primary">
                       {QUESTION_COUNTS.map(n => <option key={n} value={n} className="bg-slate-900">{n} Questions</option>)}
                     </select>
@@ -436,7 +446,7 @@ const TestGenerator = () => {
                 </div>
 
                 <div className="space-y-4">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] ml-2">Neural Architecture (Type)</label>
+                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] ml-2">Question Type</label>
                   <div className="grid grid-cols-3 gap-3">
                     {QTYPES.map(t => (
                       <button key={t} onClick={() => setNotesQType(t)}
@@ -448,7 +458,7 @@ const TestGenerator = () => {
                 </div>
 
                 <div className="space-y-3">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] ml-2">Focus Logic Node</label>
+                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] ml-2">Focus Topic (Optional)</label>
                   <input type="text" value={notesFocus} onChange={(e) => setNotesFocus(e.target.value)} placeholder="e.g. Focus on Quantum Electrodynamics" className="w-full bg-black/40 border border-white/10 rounded-xl px-6 py-4 text-sm font-black tracking-tight text-white outline-none focus:border-primary placeholder:text-slate-700" />
                 </div>
 
@@ -481,7 +491,7 @@ const TestGenerator = () => {
       </motion.div>
       <div className="text-center mt-12 relative z-10">
         <h2 className="text-3xl font-black text-white uppercase tracking-tighter mb-4">{loadStep || 'Forging Test...'}</h2>
-        <p className="text-slate-500 font-black uppercase tracking-[0.3em] text-[10px] max-w-xs leading-relaxed mx-auto">AI is synthesizing questions from the neural database. Matrix alignment in progress.</p>
+        <p className="text-slate-500 font-black uppercase tracking-[0.3em] text-[10px] max-w-xs leading-relaxed mx-auto">Creating your practice test questions. Almost ready.</p>
       </div>
       <div className="mt-12 flex gap-1">
         {[0, 1, 2].map(i => (
@@ -513,7 +523,7 @@ const TestGenerator = () => {
               <div className="flex-1">
                 <div className="flex items-center gap-3 mb-3">
                    <div className="p-2 bg-primary/20 rounded-lg"><Sparkles size={16} className="text-primary" /></div>
-                   <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.3em]">{testData.subject} Node · Iteration {testData.title}</p>
+                   <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.3em]">{testData.subject} · {testData.title}</p>
                 </div>
                 <div className="w-full max-w-md h-1.5 bg-white/5 rounded-full overflow-hidden relative">
                   <motion.div 
@@ -540,10 +550,10 @@ const TestGenerator = () => {
                     className="glass-card p-10 rounded-[3rem] border-white/10 inner-glow relative"
                   >
                     <div className="flex justify-between items-start mb-10">
-                       <span className="text-[10px] font-black text-primary uppercase tracking-[0.4em]">Query {currentQ + 1} // {testData.questions.length}</span>
+                       <span className="text-[10px] font-black text-primary uppercase tracking-[0.4em]">Question {currentQ + 1} of {testData.questions.length}</span>
                        <span className="text-[9px] font-black text-slate-500 uppercase tracking-widest border border-white/10 px-3 py-1 rounded-full">{q.topic}</span>
                     </div>
-                    <h3 className="text-2xl font-black text-white tracking-tighter leading-tight mb-12">{q.question}</h3>
+                    <h3 className="text-2xl font-black text-white tracking-tighter leading-tight mb-12"><MathText text={q.question} /></h3>
                     <div className="space-y-4">
                       {q.options.map((opt, i) => {
                         let cls = 'bg-black/40 border-white/5 text-slate-400 hover:border-white/20 hover:bg-white/5';
@@ -566,7 +576,7 @@ const TestGenerator = () => {
                     {answered && practiceMode && (
                       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="mt-8 p-6 bg-primary/5 border border-primary/20 rounded-[2rem] flex gap-4">
                         <div className="p-3 bg-primary/20 rounded-xl h-fit"><Zap size={20} className="text-primary" /></div>
-                        <p className="text-sm text-slate-400 leading-relaxed font-medium"><strong>Neural Decryption:</strong> {q.explanation}</p>
+                        <p className="text-sm text-slate-400 leading-relaxed font-medium"><strong>Explanation:</strong> <MathText text={q.explanation} /></p>
                       </motion.div>
                     )}
                   </motion.div>
@@ -575,11 +585,11 @@ const TestGenerator = () => {
                 <div className="flex justify-between items-center px-4">
                   <button disabled={currentQ === 0} onClick={() => setCurrentQ(p => p - 1)}
                     className="flex items-center gap-2 px-8 py-4 bg-white/5 border border-white/5 rounded-2xl text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-white disabled:opacity-20 transition-all">
-                    Previous Link
+                    Previous
                   </button>
                   {currentQ < testData.questions.length - 1
-                    ? <FuturisticButton onClick={() => setCurrentQ(p => p + 1)} className="px-10 py-4">Next Node</FuturisticButton>
-                    : <FuturisticButton onClick={() => { clearInterval(timerRef.current); setScreen(SCREEN.RESULTS); }} className="px-10 py-4 bg-emerald-600 hover:bg-emerald-500">Finalize Matrix</FuturisticButton>
+                    ? <FuturisticButton onClick={() => setCurrentQ(p => p + 1)} className="px-10 py-4">Next Question</FuturisticButton>
+                    : <FuturisticButton onClick={() => { clearInterval(timerRef.current); setScreen(SCREEN.RESULTS); }} className="px-10 py-4 bg-emerald-600 hover:bg-emerald-500">Submit Test</FuturisticButton>
                   }
                 </div>
               </div>
@@ -587,7 +597,7 @@ const TestGenerator = () => {
               {/* Palette */}
               <div className="w-full lg:w-72 shrink-0 space-y-6">
                 <div className="glass-card p-8 rounded-[2.5rem] border-white/10 inner-glow holographic-hover">
-                  <h4 className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] mb-6 flex items-center gap-2"><BarChart3 size={14} /> Neural Grid</h4>
+                  <h4 className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] mb-6 flex items-center gap-2"><BarChart3 size={14} /> Question Palette</h4>
                   <div className="grid grid-cols-5 gap-3 mb-8">
                     {testData.questions.map((_, i) => (
                       <button key={i} onClick={() => setCurrentQ(i)}
@@ -600,17 +610,17 @@ const TestGenerator = () => {
                   </div>
                   <div className="space-y-3">
                     <div className="flex items-center gap-3 text-[9px] font-black text-slate-500 uppercase tracking-widest">
-                       <div className="w-3 h-3 bg-primary rounded-full shadow-[0_0_5px_rgba(var(--color-primary-rgb),0.5)]" /> Answered Node
+                       <div className="w-3 h-3 bg-primary rounded-full shadow-[0_0_5px_rgba(var(--color-primary-rgb),0.5)]" /> Answered
                     </div>
                     <div className="flex items-center gap-3 text-[9px] font-black text-slate-500 uppercase tracking-widest">
-                       <div className="w-3 h-3 bg-white/5 border border-white/10 rounded-full" /> Pending Node
+                       <div className="w-3 h-3 bg-white/5 border border-white/10 rounded-full" /> Unanswered
                     </div>
                   </div>
                 </div>
 
                 <div className="p-6 bg-rose-500/5 border border-rose-500/20 rounded-[2rem]">
-                   <p className="text-[10px] text-rose-400 font-black uppercase tracking-widest mb-2 flex items-center gap-2"><AlertCircle size={14} /> Matrix Warning</p>
-                   <p className="text-[9px] text-slate-500 font-medium leading-relaxed">Exiting the neural link before finalization will result in data corruption. All progress will be lost.</p>
+                   <p className="text-[10px] text-rose-400 font-black uppercase tracking-widest mb-2 flex items-center gap-2"><AlertCircle size={14} /> Warning</p>
+                   <p className="text-[9px] text-slate-500 font-medium leading-relaxed">Exiting before submitting will lose all your progress.</p>
                 </div>
               </div>
             </div>
@@ -627,41 +637,41 @@ const TestGenerator = () => {
       <div className="min-h-screen">
         <Topbar /><Sidebar />
         <main className="pl-72 pt-28 p-8 max-w-5xl mx-auto">
-          <motion.div initial="hidden" animate="visible" variants={containerVariants} className="space-y-10 text-center">
-            <motion.div variants={itemVariants} className="flex flex-col items-center gap-6">
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-10 text-center">
+            <div className="flex flex-col items-center gap-6">
                <div className="w-24 h-24 rounded-[2rem] bg-emerald-500/20 flex items-center justify-center shadow-[0_0_40px_rgba(16,185,129,0.3)] border border-emerald-500/20">
                   <CheckCircle2 size={48} className="text-emerald-500" />
                </div>
                <div>
-                 <h2 className="text-4xl font-black text-white uppercase tracking-tighter mb-2">Matrix Finalized</h2>
-                 <p className="text-[10px] font-black text-slate-500 uppercase tracking-[0.4em]">Simulation protocol successfully terminated</p>
+                 <h2 className="text-4xl font-black text-white uppercase tracking-tighter mb-2">Test Complete</h2>
+                 <p className="text-[10px] font-black text-slate-500 uppercase tracking-[0.4em]">Your practice test has been submitted</p>
                </div>
-            </motion.div>
+            </div>
 
-            <motion.div variants={itemVariants} className="grid grid-cols-2 md:grid-cols-4 gap-6">
-              <ResultStat label="Neural Accuracy" value={`${r.accuracy}%`} accent="blue" icon={<Target size={18} />} />
-              <ResultStat label="Logic Score" value={r.score} accent="emerald" icon={<Activity size={18} />} />
-              <ResultStat label="Correct Nodes" value={r.correct} accent="emerald" icon={<CheckCircle2 size={18} />} />
-              <ResultStat label="Corruption" value={r.wrong} accent="rose" icon={<XCircle size={18} />} />
-            </motion.div>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+              <ResultStat label="Accuracy" value={`${r.accuracy}%`} accent="blue" icon={<Target size={18} />} />
+              <ResultStat label="Score" value={r.score} accent="emerald" icon={<Activity size={18} />} />
+              <ResultStat label="Correct Answers" value={r.correct} accent="emerald" icon={<CheckCircle2 size={18} />} />
+              <ResultStat label="Wrong Answers" value={r.wrong} accent="rose" icon={<XCircle size={18} />} />
+            </div>
 
-            <motion.div variants={itemVariants} className="glass-card p-12 rounded-[3.5rem] border-white/10 inner-glow holographic-hover text-left relative overflow-hidden">
+            <div className="glass-card p-12 rounded-[3.5rem] border-white/10 inner-glow holographic-hover text-left relative overflow-hidden">
                <div className="flex items-center justify-between mb-8">
                   <h3 className="text-xl font-black text-white uppercase tracking-tighter flex items-center gap-3">
                      <Brain size={24} className="text-primary" />
-                     Post-Simulation Analysis
+                     Test Summary
                   </h3>
                   <div className="px-5 py-2 bg-primary/10 border border-primary/20 rounded-full text-[10px] font-black text-primary uppercase tracking-widest">
-                     Lvl {r.accuracy > 80 ? 'Alpha' : r.accuracy > 50 ? 'Beta' : 'Gamma'} Sync
+                     {r.accuracy > 80 ? 'Strong' : r.accuracy > 50 ? 'Good' : 'Needs Practice'}
                   </div>
                </div>
                <p className="text-slate-400 font-medium text-lg leading-relaxed mb-10">
-                  Your neural performance in <strong>{testData.subject}</strong> shows stability. However, data corruption was detected in secondary logic gates. Recommended: Recalibrate using the Smart Revision module.
+                  Your performance in <strong>{testData.subject}</strong> is solid, but a few topics need more practice. Try reviewing them in Smart Revision.
                </p>
                
                <div className="flex flex-col sm:flex-row gap-6">
                  <FuturisticButton onClick={reset} className="flex-1 py-5 text-lg">
-                    Re-Initialize Forge
+                    Create Another Test
                  </FuturisticButton>
                  {testData._extractedText && (
                    <button onClick={() => { setNotesText(testData._extractedText); setMode(MODES.NOTES); setShowPreview(true); setScreen(SCREEN.CONFIG); }}
@@ -670,13 +680,24 @@ const TestGenerator = () => {
                    </button>
                  )}
                </div>
-            </motion.div>
+            </div>
           </motion.div>
         </main>
       </div>
     );
   }
-  return null;
+  return (
+    <div className="min-h-screen">
+      <Topbar /><Sidebar />
+      <main className="pl-72 pt-28 p-8 max-w-3xl mx-auto text-center space-y-6">
+        <div className="glass-card p-10 rounded-[2.5rem] border border-white/10 space-y-4">
+          <h2 className="text-2xl font-black text-white">Unable to display test screen</h2>
+          <p className="text-sm text-slate-400">Something went wrong or the test data is missing.</p>
+          <FuturisticButton onClick={reset} className="px-8 py-3">Start Over</FuturisticButton>
+        </div>
+      </main>
+    </div>
+  );
 };
 
 const ResultStat = ({ label, value, accent, icon }) => (

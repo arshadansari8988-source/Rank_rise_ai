@@ -7,6 +7,7 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import AuthCallback from './pages/AuthCallback';
 import { ThemeProvider } from './context/ThemeContext';
+import ErrorBoundary from './components/ErrorBoundary';
 
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const WeaknessDetection = lazy(() => import('./pages/WeaknessDetection'));
@@ -46,7 +47,7 @@ const PageWrapper = ({ children }) => (
     transition={{ duration: 0.2, ease: 'easeInOut' }}
     className="w-full h-full"
   >
-    {children}
+    <ErrorBoundary>{children}</ErrorBoundary>
   </motion.div>
 );
 

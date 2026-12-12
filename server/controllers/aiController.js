@@ -1,5 +1,7 @@
 import { createGroqCompletion, extractTextFromImage } from '../utils/groq.js';
 import { updateXP, recordTestResult } from './statsController.js';
+import { normalizeExamId, getExamConfig } from '../config/examConfig.js';
+import { parseJsonSafely } from '../utils/jsonParser.js';
 import { sendTestResultEmail } from '../utils/emailService.js';
 
 const MENTOR_SYSTEM_PROMPT = `You are an elite AI study mentor — part motivational coach, part genius tutor. You make learning addictive.
@@ -14,7 +16,7 @@ Your style:
 - Occasionally challenge the student with a quick question to test understanding`;
 
 // Helper to strip markdown JSON blocks and parse safely
-const parseJsonSafely = (rawText) => {
+const _legacyParseJsonSafely = (rawText) => {
   if (!rawText) return null;
   const trimmed = rawText.trim();
 
@@ -94,56 +96,86 @@ export const generateStudyPlan = async (req, res) => {
     if (!process.env.GROQ_API_KEY) return res.status(500).json({ error: "GROQ_API_KEY is not set in .env" });
     const { hoursPerDay, daysUntilExam, weakTopics, selectedExam } = req.body;
 
-    const systemPrompt = `You are an expert study planner for ${selectedExam || 'competitive exams'}.
-Create a realistic, optimized day-by-day study plan based on:
-- Available hours per day: ${hoursPerDay}
-- Days until exam: ${daysUntilExam}
-- Weak topics (prioritize these): ${JSON.stringify(weakTopics)}
-- Exam syllabus and weightage for ${selectedExam || 'the exam'}
+    const hours = Math.min(16, Math.max(1, Number(hoursPerDay) || 6));
+    const days = Math.min(365, Math.max(1, Number(daysUntilExam) || 30));
+    const examCfg = getExamConfig(selectedExam || req.user?.user_metadata?.selected_exam);
+    const examName = examCfg?.name || selectedExam || 'competitive exams';
+    const subjectsList = examCfg?.subjects?.join(', ') || 'core exam subjects';
+
+    const weakList = Array.isArray(weakTopics)
+      ? weakTopics.map((t) => (typeof t === 'string' ? t : t?.topic || t?.name)).filter(Boolean)
+      : [];
+
+    const planDaysCount = Math.min(days, 14);
+    const systemPrompt = `You are an expert study planner for ${examName}.
+Official subjects: ${subjectsList}.
+Create a realistic, compact study plan based on:
+- Available hours per day: ${hours}
+- Total days until exam: ${days}
+- Weak topics to prioritize: ${weakList.length > 0 ? weakList.join(', ') : 'Full syllabus'}
 
 Rules:
-- Prioritize high-weightage and weak topics
-- Include revision days every 7 days
-- Include mock test days every 14 days
-- Balance subjects — don't overload one subject per day
-- Last 2 weeks = only revision + mocks, no new topics
+- Keep each session concise.
+- Return at most ${planDaysCount} representative/milestone days in "plan" (covering the full ${days}-day schedule).
+- Include revision and mock test days.
 
 Return ONLY valid JSON in this exact format:
 {
-  "totalDays": ${daysUntilExam},
+  "summary": "Brief 1-2 sentence overview of the ${days}-day plan",
+  "totalDays": ${days},
   "plan": [
     {
       "day": 1,
-      "date": "YYYY-MM-DD",
+      "date": "Day 1",
       "sessions": [
         {
           "subject": "Subject Name",
           "topic": "Topic Name",
           "hours": 2,
           "type": "Learn/Practice/Revise",
-          "resources": "Suggested resources"
+          "resources": "Suggested resource"
         }
       ]
     }
-  ]
+  ],
+  "tips": ["Tip 1", "Tip 2"]
 }`;
 
-    const completion = await createGroqCompletion({
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: `Generate a ${daysUntilExam}-day study plan for ${selectedExam || 'my exam'}.` }
-      ],
-      temperature: 0.7, max_tokens: 4000,
-    });
+    let planData = null;
+    let lastErr = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const completion = await createGroqCompletion({
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: `Generate a ${days}-day study plan for ${examName} (${hours}h/day).` }
+          ],
+          temperature: 0.6,
+          max_tokens: 6000,
+        });
+        const raw = completion.choices[0].message.content;
+        planData = parseJsonSafely(raw);
+        break;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
 
-    const raw = completion.choices[0].message.content;
-    const planData = parseJsonSafely(raw);
+    if (!planData) {
+      throw lastErr || new Error('Failed to parse study plan JSON');
+    }
+
+    if (!Array.isArray(planData.plan)) {
+      planData.plan = [];
+    }
+    planData.totalDays = planData.totalDays || days;
+
     res.json(planData);
 
     // Award XP for creating a study plan (non-blocking)
     if (req.user) {
       try {
-        await updateXP(req.user.id, 100, 'revision', `Generated a ${daysUntilExam}-day study plan for ${selectedExam || 'exam'}`);
+        await updateXP(req.user.id, 100, 'revision', `Generated a ${days}-day study plan for ${examName}`);
       } catch (e) {
         console.warn('XP update failed in study plan:', e.message);
       }
@@ -159,19 +191,31 @@ export const detectWeakness = async (req, res) => {
   try {
     if (!process.env.GROQ_API_KEY) return res.status(500).json({ error: "GROQ_API_KEY not set" });
     const { weakTopics, subjectStats, selectedExam, totalTests } = req.body;
+    const examId = normalizeExamId(selectedExam || req.user?.user_metadata?.selected_exam);
+    if (!examId) {
+      return res.status(400).json({ error: 'selectedExam is required' });
+    }
+    const examCfg = getExamConfig(examId);
+    const examName = examCfg?.name || examId.toUpperCase();
+    const subjectsList = examCfg?.subjects?.join(', ') || 'exam subjects';
+    const markingText = examCfg?.markingScheme
+      ? `+${examCfg.markingScheme.correct} for correct, ${examCfg.markingScheme.wrong} for wrong`
+      : 'standard exam marking';
 
-    const systemPrompt = `You are an expert academic performance coach for ${selectedExam || 'competitive exams'}.
-A student has taken ${totalTests} tests and you have their performance data.
-Analyze their weak areas and give a highly specific, actionable improvement strategy.
+    const systemPrompt = `You are an expert academic performance coach for ${examName}.
+Official ${examName} subjects: ${subjectsList}.
+Marking scheme: ${markingText}.
+A student has taken ${totalTests} ${examName} tests and you have their performance data.
+Analyze their weak areas using ONLY ${examName} subjects and terminology, and give a specific, actionable improvement strategy.
 
 Focus on:
-1. Which weak topics will have the highest ROI if improved (based on exam weightage)
+1. Which weak topics will have the highest ROI if improved (based on ${examName} weightage)
 2. Specific study techniques for each weak topic
 3. Realistic weekly improvement targets
 4. Warning signs — topics that look ok but are trending downward
 5. Motivational insight — what they are actually doing well
 
-Be conversational, specific, and encouraging. Reference ${selectedExam || 'the exam'} patterns.
+Be conversational, specific, and encouraging. Reference ${examName} patterns.
 Return the response in clean HTML format (h3, p, ul, li, strong). No markdown code blocks.`;
 
     const completion = await createGroqCompletion({
@@ -269,14 +313,14 @@ export const reviseFromNotes = async (req, res) => {
 1. A concise summary (HTML format)
 2. 5 Flashcards (JSON array of {front, back})
 3. A Mind Map outline (JSON tree structure)
-4. A 5-question Quiz (JSON array of {question, options, correct, explanation})
+4. A 5-to-10 question Quiz (JSON array of { "question": "...", "options": ["...", "...", "...", "..."], "correctIndex": 0, "explanation": "..." }, exactly 4 options each)
 
 Return ONLY valid JSON:
 {
   "summaryHTML": "...",
   "flashcards": [...],
-  "mindMap": {...},
-  "quiz": [...]
+  "mindMap": { "title": "Main Topic", "children": [{ "title": "Subtopic", "children": [{ "title": "Key Point" }] }] },
+  "quiz": [{ "question": "...", "options": ["...", "...", "...", "..."], "correctIndex": 0, "explanation": "..." }]
 }`;
 
     const completion = await createGroqCompletion({
@@ -527,7 +571,8 @@ Return ONLY valid JSON, no extra text:
 export const submitTest = async (req, res) => {
   try {
     const userId = req.user.id;
-    const { exam, subject, score, total, timeTaken } = req.body;
+    const { exam, subject, testType, score, total, correct, wrong, skipped, timeTaken, topicBreakdown } = req.body;
+    const normalizedExam = normalizeExamId(exam) || 'general';
     
     const accuracy = total > 0 ? Math.round((score / total) * 100) : 0;
     const xpAwarded = total > 0 ? Math.floor((score / total) * 200) : 50;
@@ -535,12 +580,17 @@ export const submitTest = async (req, res) => {
     let testRecord = {
       id: `res_${Date.now()}`,
       user_id: userId,
-      exam,
-      subject,
+      exam: normalizedExam,
+      subject: subject || 'Mixed',
+      test_type: testType || 'practice',
       score,
       total,
+      correct: correct ?? 0,
+      wrong: wrong ?? 0,
+      skipped: skipped ?? 0,
       accuracy,
       time_taken: timeTaken,
+      topic_breakdown: Array.isArray(topicBreakdown) ? topicBreakdown : [],
       created_at: new Date().toISOString()
     };
 

@@ -9,8 +9,12 @@ import {
   Brain, Zap, AlertCircle, Loader2, Upload, Trash2, CheckCircle2, Download, HelpCircle, FileText
 } from 'lucide-react';
 import { EXAMS } from './ExamCatalog';
+import { selectWeakTopicsByExam } from '../redux/testResultsSlice';
 import { motion, AnimatePresence } from 'framer-motion';
 import FuturisticButton from '../components/FuturisticButton';
+import MindMap from '../components/MindMap';
+import QuickQuiz from '../components/QuickQuiz';
+import ErrorBoundary from '../components/ErrorBoundary';
 
 const MODES = { PLAN: 'plan', NOTES: 'notes', TOPIC: 'topic', SPACED: 'spaced' };
 
@@ -57,7 +61,8 @@ const toBase64 = (file) => new Promise(resolve => {
 
 const SmartRevision = () => {
   const { user, token } = useSelector(s => s.auth);
-  const { weakTopics } = useSelector(s => s.testResults);
+  const selectedExamId = user?.selectedExam || null;
+  const weakTopics = useSelector(s => selectWeakTopicsByExam(s, selectedExamId)) || [];
   const selectedExam = user?.selectedExam || null;
   const examObj = EXAMS.find(e => e.id === selectedExam);
 
@@ -83,27 +88,60 @@ const SmartRevision = () => {
   const [spacedSchedule, setSpacedSchedule] = useState([]);
   
   useEffect(() => {
-    const saved = localStorage.getItem('spacedSchedule');
-    if (saved) setSpacedSchedule(JSON.parse(saved));
+    try {
+      const saved = localStorage.getItem('spacedSchedule');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) setSpacedSchedule(parsed);
+      }
+    } catch {
+      setSpacedSchedule([]);
+    }
   }, []);
 
   // ── Actions ────────────────────────────────────────────────────────────────
 
+  const [removedWeakTopics, setRemovedWeakTopics] = useState([]);
+  const activeWeakTopics = weakTopics.filter(
+    (t) => !removedWeakTopics.includes(typeof t === 'string' ? t : t?.topic || t?.name)
+  );
+
   const handleGeneratePlan = async () => {
+    const hours = Number(planHours);
+    const days = Number(planDays);
+    if (!Number.isFinite(hours) || hours < 1 || hours > 16) {
+      setError('Study hours per day must be between 1 and 16.');
+      return;
+    }
+    if (!Number.isFinite(days) || days < 1 || days > 365) {
+      setError('Days until exam must be between 1 and 365.');
+      return;
+    }
     setLoading(true); setError('');
     try {
-      const { data } = await api.post('/api/ai/study-plan', {
-        hoursPerDay: planHours,
-        daysUntilExam: planDays,
-        weakTopics: weakTopics,
-        selectedExam: examObj?.name
-      });
-      setStudyPlan(data);
-    } catch (err) { 
+      const { data } = await api.post(
+        '/api/ai/study-plan',
+        {
+          hoursPerDay: hours,
+          daysUntilExam: days,
+          weakTopics: activeWeakTopics,
+          selectedExam: selectedExam || examObj?.name,
+        },
+        { timeout: 60000 }
+      );
+      const normalized = {
+        summary: data?.summary || '',
+        totalDays: data?.totalDays || days,
+        plan: Array.isArray(data?.plan) ? data.plan : [],
+        tips: Array.isArray(data?.tips) ? data.tips : [],
+      };
+      setStudyPlan(normalized);
+    } catch (err) {
       console.error(err);
-      setError('Neural engine failed to compute plan.'); 
+      setError(err.response?.data?.error || 'Could not create your study plan. Please try again.');
+    } finally {
+      setLoading(false);
     }
-    finally { setLoading(false); }
   };
 
   const handleTopicRevision = async () => {
@@ -116,7 +154,7 @@ const SmartRevision = () => {
         selectedExam: examObj?.name
       });
       setRevisionSheet(data.sheetHTML);
-    } catch (err) { setError('Neural link error in sheet generation.'); }
+    } catch (err) { setError('Something went wrong. Please try again.'); }
     finally { setLoading(false); }
   };
 
@@ -146,7 +184,7 @@ const SmartRevision = () => {
         selectedExam: examObj?.name
       });
       setNotesData(data);
-    } catch (err) { setError('Failed to decrypt notes node.'); }
+    } catch (err) { setError('Could not read your notes. Please try again.'); }
     finally { setLoading(false); }
   };
 
@@ -191,7 +229,7 @@ const SmartRevision = () => {
               </div>
               {examObj && (
                 <p className="text-primary font-black tracking-widest text-xs uppercase ml-1 opacity-80">
-                  Cognitive Optimization for {examObj.name}
+                  Revise smarter for {examObj.name}
                 </p>
               )}
             </div>
@@ -203,8 +241,8 @@ const SmartRevision = () => {
                 <AlertCircle className="text-amber-500" />
               </div>
               <div>
-                <p className="text-white font-bold tracking-tight">Exam Module Missing</p>
-                <p className="text-slate-400 text-sm">Select an exam in <Link to="/settings" className="text-amber-500 underline font-black">System Configurations</Link> to enable AI revision.</p>
+                <p className="text-white font-bold tracking-tight">No Exam Selected</p>
+                <p className="text-slate-400 text-sm">Select an exam in <Link to="/settings" className="text-amber-500 underline font-black">Settings</Link> to enable AI revision.</p>
               </div>
             </motion.div>
           )}
@@ -213,9 +251,9 @@ const SmartRevision = () => {
           <motion.div variants={itemVariants} className="flex p-1.5 bg-white/5 border border-white/10 rounded-3xl w-fit backdrop-blur-2xl">
             {[
               { id: MODES.PLAN, label: 'Study Plan', icon: <Calendar size={18} /> },
-              { id: MODES.NOTES, label: 'Notes Node', icon: <StickyNote size={18} /> },
-              { id: MODES.TOPIC, label: 'Topic Core', icon: <BookOpen size={18} /> },
-              { id: MODES.SPACED, label: 'Spaced Sync', icon: <RefreshCw size={18} /> },
+              { id: MODES.NOTES, label: 'From My Notes', icon: <StickyNote size={18} /> },
+              { id: MODES.TOPIC, label: 'Topic Revision Sheet', icon: <BookOpen size={18} /> },
+              { id: MODES.SPACED, label: 'Spaced Repetition', icon: <RefreshCw size={18} /> },
             ].map(m => (
               <button key={m.id} onClick={() => setActiveMode(m.id)}
                 className={`px-8 py-3.5 rounded-2xl text-xs font-black uppercase tracking-widest transition-all flex items-center gap-3 relative overflow-hidden group ${
@@ -254,42 +292,69 @@ const SmartRevision = () => {
                         <Calendar size={48} />
                       </div>
                       <div>
-                        <h2 className="text-3xl font-black text-white uppercase tracking-tighter">Initialize Neural Study Matrix</h2>
-                        <p className="text-slate-500 font-medium mt-2">Our algorithms will synthesize a custom trajectory based on your exam parameters.</p>
+                        <h2 className="text-3xl font-black text-white uppercase tracking-tighter">Create Your Study Plan</h2>
+                        <p className="text-slate-500 font-medium mt-2">We'll build a custom study plan based on your exam and schedule.</p>
                       </div>
                       <div className="grid grid-cols-2 gap-8">
                         <div className="space-y-3 text-left">
-                          <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.2em] ml-1">Core Hours / Day</label>
-                          <input type="number" value={planHours} onChange={(e) => setPlanHours(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-2xl px-6 py-4 outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/20 text-white font-bold" />
+                          <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.2em] ml-1">Study Hours / Day (1–16)</label>
+                          <input type="number" min={1} max={16} value={planHours} onChange={(e) => setPlanHours(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-2xl px-6 py-4 outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/20 text-white font-bold" />
                         </div>
                         <div className="space-y-3 text-left">
-                          <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.2em] ml-1">Days Until Iteration</label>
-                          <input type="number" value={planDays} onChange={(e) => setPlanDays(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-2xl px-6 py-4 outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/20 text-white font-bold" />
+                          <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.2em] ml-1">Days Until Exam (1–365)</label>
+                          <input type="number" min={1} max={365} value={planDays} onChange={(e) => setPlanDays(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-2xl px-6 py-4 outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/20 text-white font-bold" />
                         </div>
                       </div>
-                      {weakTopics?.length > 0 && (
-                        <div className="bg-primary/5 border border-primary/20 rounded-3xl p-5 flex items-center gap-5 text-left inner-glow">
-                          <div className="p-3 bg-primary/20 rounded-xl">
-                            <Zap className="text-primary" size={24} />
+                      {activeWeakTopics.length > 0 ? (
+                        <div className="bg-primary/5 border border-primary/20 rounded-3xl p-5 text-left space-y-3 inner-glow">
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-3">
+                              <Zap className="text-primary shrink-0" size={20} />
+                              <p className="text-sm font-black text-primary uppercase tracking-widest">Weak Topics Included ({activeWeakTopics.length})</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setRemovedWeakTopics(weakTopics.map(t => typeof t === 'string' ? t : t?.topic || t?.name).filter(Boolean))}
+                              className="px-3 py-1 rounded-lg bg-white/5 hover:bg-rose-500/20 border border-white/10 text-xs font-bold text-slate-300 hover:text-rose-300 transition-colors shrink-0"
+                            >
+                              Clear all
+                            </button>
                           </div>
-                          <div>
-                            <p className="text-sm font-black text-primary uppercase tracking-widest">Weak Topics Synchronized</p>
-                            <p className="text-xs text-slate-500 font-medium mt-1">Matrix will prioritize {weakTopics.length} detected volatility nodes.</p>
+                          <div className="flex flex-wrap gap-2">
+                            {activeWeakTopics.map((t, i) => {
+                              const label = typeof t === 'string' ? t : t?.topic || t?.name;
+                              return (
+                                <span key={i} className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary/15 border border-primary/25 text-xs font-bold text-white">
+                                  {label}
+                                  <button type="button" onClick={() => setRemovedWeakTopics((prev) => [...prev, label])} className="text-slate-400 hover:text-white">×</button>
+                                </span>
+                              );
+                            })}
                           </div>
+                        </div>
+                      ) : (
+                        <div className="bg-white/5 border border-white/10 rounded-3xl p-4 text-left text-xs text-slate-400">
+                          No weak topics yet. Take a test to find them. We'll plan based on the full syllabus.
+                        </div>
+                      )}
+                      {error && (
+                        <div className="bg-rose-500/10 border border-rose-500/20 rounded-2xl p-4 text-sm text-rose-300 flex items-center justify-between gap-3">
+                          <span>{error}</span>
+                          <button type="button" onClick={handleGeneratePlan} className="px-3 py-1 rounded-lg bg-rose-500/20 text-white text-xs font-bold shrink-0">Try again</button>
                         </div>
                       )}
                       <FuturisticButton onClick={handleGeneratePlan} disabled={loading} className="w-full py-5 text-xl">
-                        {loading ? 'Synthesizing...' : 'Generate Matrix'}
+                        {loading ? 'Creating Plan... (this can take up to a minute)' : 'Generate Plan'}
                       </FuturisticButton>
                     </motion.div>
                   ) : (
                     <div className="space-y-10">
                       <div className="flex justify-between items-end px-2">
-                        <h2 className="text-3xl font-black text-white tracking-tighter uppercase">Trajectory: {studyPlan.totalDays} Days</h2>
-                        <button onClick={() => setStudyPlan(null)} className="text-xs font-black text-slate-500 hover:text-primary transition-colors uppercase tracking-widest border-b border-slate-800 pb-1">Reset Matrix</button>
+                        <h2 className="text-3xl font-black text-white tracking-tighter uppercase">Your {studyPlan.totalDays}-Day Study Plan</h2>
+                        <button onClick={() => setStudyPlan(null)} className="text-xs font-black text-slate-500 hover:text-primary transition-colors uppercase tracking-widest border-b border-slate-800 pb-1">Reset Plan</button>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-                        {studyPlan.plan.map((day, idx) => (
+                        {(studyPlan.plan || []).map((day, idx) => (
                           <motion.div 
                             key={day.day} 
                             variants={itemVariants}
@@ -308,11 +373,11 @@ const SmartRevision = () => {
                                 <div key={idx} className="space-y-2 group/session">
                                   <div className="flex items-center gap-3">
                                     <div className="w-1.5 h-1.5 rounded-full bg-primary shadow-[0_0_10px_var(--color-primary)]" />
-                                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{s.subject} Node</span>
+                                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{s.subject}</span>
                                   </div>
                                   <p className="text-lg font-black text-white tracking-tight group-hover/session:text-primary transition-colors">{s.topic}</p>
                                   <div className="flex items-center gap-5 pt-1">
-                                    <span className="flex items-center gap-1.5 text-[10px] font-black text-slate-500 uppercase tracking-widest"><Clock size={12} /> {s.hours}H Link</span>
+                                    <span className="flex items-center gap-1.5 text-[10px] font-black text-slate-500 uppercase tracking-widest"><Clock size={12} /> {s.hours}h</span>
                                     <span className="flex items-center gap-1.5 text-[10px] font-black text-primary/60 uppercase tracking-widest"><Zap size={12} /> {s.type}</span>
                                   </div>
                                 </div>
@@ -338,8 +403,8 @@ const SmartRevision = () => {
                         <Upload size={48} />
                       </div>
                       <div>
-                        <h2 className="text-3xl font-black text-white uppercase tracking-tighter">Synchronize Study Nodes</h2>
-                        <p className="text-slate-500 font-medium mt-2">Upload data packets (PDF/Img). AI will decrypt key vectors and synthesize flash-nodes.</p>
+                        <h2 className="text-3xl font-black text-white uppercase tracking-tighter">Upload Your Notes</h2>
+                        <p className="text-slate-500 font-medium mt-2">Upload your notes (PDF, image, or text) to generate a summary, flashcards, mind map, and quick quiz.</p>
                       </div>
                       <input type="file" id="notes-rev" className="hidden" onChange={(e) => handleReviseNotes(e.target.files[0])} />
                       <label htmlFor="notes-rev" className="inline-block px-12 py-5 bg-primary hover:bg-blue-600 rounded-2xl font-black text-white cursor-pointer transition-all shadow-[0_0_30px_rgba(var(--color-primary-rgb),0.3)] uppercase tracking-[0.2em] text-sm">
@@ -351,10 +416,10 @@ const SmartRevision = () => {
                       {/* Left Sidebar */}
                       <div className="lg:col-span-1 space-y-3">
                         {[
-                          { id: 'summary', label: 'Summary Packet', icon: <FileText size={18} /> },
-                          { id: 'cards', label: 'Flash-Nodes', icon: <RefreshCw size={18} /> },
-                          { id: 'map', label: 'Neural Map', icon: <Brain size={18} /> },
-                          { id: 'quiz', label: 'Rapid Assessment', icon: <HelpCircle size={18} /> },
+                          { id: 'summary', label: 'Summary', icon: <FileText size={18} /> },
+                          { id: 'cards', label: 'Flashcards', icon: <RefreshCw size={18} /> },
+                          { id: 'map', label: 'Mind Map', icon: <Brain size={18} /> },
+                          { id: 'quiz', label: 'Quick Quiz', icon: <HelpCircle size={18} /> },
                         ].map(v => (
                           <button key={v.id} onClick={() => setNotesView(v.id)}
                             className={`w-full flex items-center gap-4 p-5 rounded-[1.5rem] font-black uppercase tracking-widest text-xs transition-all relative group overflow-hidden ${
@@ -400,40 +465,20 @@ const SmartRevision = () => {
                             )}
                             {notesView === 'map' && (
                                <div className="space-y-6">
-                                 <h3 className="text-2xl font-black text-white tracking-tighter uppercase flex items-center gap-3"><Brain className="text-primary" /> Neural Concept Matrix</h3>
-                                 <div className="bg-black/40 p-8 rounded-[2rem] border border-white/5 inner-glow">
-                                   <pre className="text-xs font-mono text-primary/80 leading-relaxed whitespace-pre-wrap">
-                                     {JSON.stringify(notesData.mindMap, null, 2)}
-                                   </pre>
+                                 <div>
+                                   <h3 className="text-2xl font-black text-white tracking-tighter uppercase flex items-center gap-3"><Brain className="text-primary" /> Mind Map</h3>
+                                   <p className="text-sm text-slate-400 mt-1">A visual outline of the main ideas in your notes and how they connect.</p>
                                  </div>
+                                 <MindMap data={notesData.mindMap} />
                                </div>
                             )}
                             {notesView === 'quiz' && (
-                              <div className="space-y-8">
-                                {notesData.quiz.map((q, i) => (
-                                  <div key={i} className="glass-card p-8 rounded-[2rem] border-white/5 relative overflow-hidden group">
-                                    <div className="flex items-center gap-4 mb-6">
-                                       <span className="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center font-black text-primary">{i+1}</span>
-                                       <p className="font-black text-white text-lg tracking-tight leading-tight">{q.question}</p>
-                                    </div>
-                                    <div className="grid grid-cols-1 gap-3 ml-14">
-                                      {q.options.map((opt, idx) => (
-                                        <div key={idx} className={`p-4 rounded-2xl border font-bold text-sm transition-all ${
-                                          idx === q.correct 
-                                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.05)]' 
-                                            : 'bg-white/5 border-white/10 text-slate-500'
-                                        }`}>
-                                          {opt}
-                                        </div>
-                                      ))}
-                                    </div>
-                                    <div className="mt-6 ml-14 flex items-center gap-3 p-4 bg-primary/5 rounded-xl border border-primary/10">
-                                       <Lightbulb size={16} className="text-primary" />
-                                       <p className="text-xs text-primary font-bold italic leading-relaxed">{q.explanation}</p>
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
+                              <ErrorBoundary>
+                                <QuickQuiz
+                                  quiz={notesData?.quiz}
+                                  onBackToSummary={() => setNotesView('summary')}
+                                />
+                              </ErrorBoundary>
                             )}
                           </motion.div>
                         </AnimatePresence>
@@ -445,15 +490,15 @@ const SmartRevision = () => {
 
               {activeMode === MODES.TOPIC && (
                 <div className="space-y-8">
-                  <motion.div variants={itemVariants} className="glass-card p-10 rounded-[3rem] border-white/10 flex flex-wrap gap-8 items-end inner-glow holographic-hover">
+                  <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="glass-card p-10 rounded-[3rem] border-white/10 flex flex-wrap gap-8 items-end inner-glow holographic-hover">
                     <div className="flex-1 min-w-[300px] space-y-3">
-                      <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] ml-1">Topic Identifier</label>
-                      <input type="text" placeholder="Quantum Physics / Bio-Cell Structure" 
+                      <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.3em] ml-1">Topic</label>
+                      <input type="text" placeholder="e.g. Operating Systems / Deadlocks" 
                         value={revTopic} onChange={(e) => setRevTopic(e.target.value)}
                         className="w-full bg-black/40 border border-white/5 rounded-2xl px-6 py-4 outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/20 text-white font-black tracking-tight text-lg" />
                     </div>
                     <FuturisticButton onClick={handleTopicRevision} disabled={loading || !revTopic} className="px-12 py-4">
-                      {loading ? 'Synthesizing...' : 'Generate Core Sheet'}
+                      {loading ? 'Creating Sheet...' : 'Generate Sheet'}
                     </FuturisticButton>
                   </motion.div>
 
@@ -472,10 +517,10 @@ const SmartRevision = () => {
                         </div>
                         <div className="flex items-center gap-3">
                           <button onClick={() => addToSpaced(revTopic)} className="flex items-center gap-2 text-[10px] font-black text-primary hover:text-white transition-all uppercase tracking-widest bg-primary/10 px-4 py-2 rounded-full border border-primary/20">
-                            <Sparkles size={14} /> Add to Spaced Sync
+                            <Sparkles size={14} /> Add to Spaced Repetition
                           </button>
                           <button className="flex items-center gap-2 text-[10px] font-black text-slate-500 hover:text-white transition-all uppercase tracking-widest bg-white/5 px-4 py-2 rounded-full border border-white/5">
-                            <Download size={14} /> Export Node
+                            <Download size={14} /> Export Sheet
                           </button>
                         </div>
                       </div>
@@ -507,7 +552,7 @@ const SmartRevision = () => {
                              <p className="text-white font-black uppercase tracking-[0.3em]">Synch Complete</p>
                              <p className="text-sm text-slate-500 font-medium">No neural nodes are currently due for re-synchronization.</p>
                           </div>
-                          <button onClick={() => setActiveMode(MODES.TOPIC)} className="text-primary text-xs font-black uppercase tracking-widest hover:text-white transition-all">Expand Neural Map →</button>
+                          <button onClick={() => setActiveMode(MODES.TOPIC)} className="text-primary text-xs font-black uppercase tracking-widest hover:text-white transition-all">Create Revision Sheet →</button>
                         </motion.div>
                       ) : (
                         <div className="space-y-5">
@@ -528,7 +573,7 @@ const SmartRevision = () => {
                                </div>
                                <div className="flex gap-3">
                                  <button onClick={() => removeFromSpaced(item.id)} className="p-4 bg-rose-500/5 border border-rose-500/10 text-rose-500 rounded-2xl hover:bg-rose-500/10 transition-all"><Trash2 size={20} /></button>
-                                 <FuturisticButton onClick={() => { setRevTopic(item.topic); setActiveMode(MODES.TOPIC); handleTopicRevision(); }} className="px-10">Start Sync</FuturisticButton>
+                                 <FuturisticButton onClick={() => { setRevTopic(item.topic); setActiveMode(MODES.TOPIC); handleTopicRevision(); }} className="px-10">Review Now</FuturisticButton>
                                </div>
                              </motion.div>
                           ))}

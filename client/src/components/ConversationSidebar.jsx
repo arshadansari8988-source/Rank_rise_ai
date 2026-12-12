@@ -34,7 +34,7 @@ const ConversationSidebar = () => {
 
       {/* Sync Banner */}
       <div className="mx-3 mt-3 px-3 py-2 bg-blue-500/10 border border-blue-500/20 rounded-lg text-center">
-        <p className="text-xs text-blue-300">💬 History synced across AI Chat & Mentor</p>
+        <p className="text-xs text-blue-300">💬 History saved across AI Chat & Mentor</p>
       </div>
 
       {/* Conversation List */}
