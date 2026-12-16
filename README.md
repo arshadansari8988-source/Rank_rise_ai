@@ -2,7 +2,7 @@
 
 ![RankRise AI Banner](file:///C:/Users/ADMIN/.gemini/antigravity/brain/f127ba9e-cb6a-4488-918c-d8c38f43f720/rankrise_ai_banner_1777659025364.png)
 
-### Created by: **Team Tech Titans** 🛡️
+### Created by: **Akshat Arshad Harshraj** 🛡️
 
 RankRise AI is a next-generation, AI-driven command center designed for competitive exam aspirants. It goes beyond simple mock tests by using neural analysis to extract logic, identify cognitive gaps, and generate personalized revision protocols.
 
@@ -49,4 +49,4 @@ RankRise AI is a next-generation, AI-driven command center designed for competit
 Secured by Quantum Encryption protocols and Neural Sync authentication.
 
 ---
-© 2026 **Tech Titans** | Built with ⚡ for the Hackathon.
+Built with ⚡ for the Minor Project .
