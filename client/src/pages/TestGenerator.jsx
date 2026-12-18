@@ -13,6 +13,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import FuturisticButton from '../components/FuturisticButton';
 import MathText from '../components/MathText';
 import ErrorBoundary from '../components/ErrorBoundary';
+import { readNotesFile } from '../utils/notesReader';
 import { EXAMS } from './ExamCatalog';
 import { addTestResult, computeWeakTopics } from '../redux/testResultsSlice';
 
@@ -116,12 +117,28 @@ const TestGenerator = () => {
     if (!file) return;
     setNotesFile(file); setNotesText(''); setNotesImage(null); setExtracting(true); setError('');
     try {
-      const ext = file.name.split('.').pop().toLowerCase();
-      if (ext === 'txt') { setNotesText(await file.text()); }
-      else if (ext === 'pdf') { setNotesText(await extractPdfText(file)); }
-      else { setNotesImage(await toBase64(file)); setNotesMime(file.type); }
-    } catch (e) { setError('Something went wrong: ' + e.message); }
-    finally { setExtracting(false); }
+      const readResult = await readNotesFile(file);
+      let combinedText = readResult.text || '';
+
+      if (readResult.images && readResult.images.length > 0) {
+        const { data: ocrData } = await api.post(
+          '/api/ai/extract-notes',
+          { images: readResult.images },
+          { timeout: 90000 }
+        );
+        combinedText = [combinedText, ocrData?.text].filter(Boolean).join('\n\n');
+      }
+
+      if (!combinedText || combinedText.trim().length < 20) {
+        setError("We couldn't read enough text. Try a clearer photo or higher-quality scan.");
+      } else {
+        setNotesText(combinedText.slice(0, 18000));
+      }
+    } catch (e) {
+      setError(e.response?.data?.error || e.message || 'Could not read your notes. Please try again.');
+    } finally {
+      setExtracting(false);
+    }
   };
 
   const handleDrop = (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) handleFilePick(f); };

@@ -15,6 +15,7 @@ import FuturisticButton from '../components/FuturisticButton';
 import MindMap from '../components/MindMap';
 import QuickQuiz from '../components/QuickQuiz';
 import ErrorBoundary from '../components/ErrorBoundary';
+import { readNotesFile } from '../utils/notesReader';
 
 const MODES = { PLAN: 'plan', NOTES: 'notes', TOPIC: 'topic', SPACED: 'spaced' };
 
@@ -162,30 +163,37 @@ const SmartRevision = () => {
     if (!file) return;
     setLoading(true); setError('');
     try {
-      const ext = file.name.split('.').pop().toLowerCase();
-      let notesText = '';
-      let notesImage = null;
-      let mimeType = file.type;
+      const readResult = await readNotesFile(file);
+      let combinedText = readResult.text || '';
 
-      if (ext === 'txt') {
-        notesText = await file.text();
-      } else if (ext === 'pdf') {
-        notesText = await extractPdfText(file);
-      } else if (['png', 'jpg', 'jpeg'].includes(ext)) {
-        notesImage = await toBase64(file);
-      } else {
-        throw new Error('Unsupported file format');
+      if (readResult.images && readResult.images.length > 0) {
+        const { data: ocrData } = await api.post(
+          '/api/ai/extract-notes',
+          { images: readResult.images },
+          { timeout: 90000 }
+        );
+        combinedText = [combinedText, ocrData?.text].filter(Boolean).join('\n\n');
       }
 
-      const { data } = await api.post('/api/ai/revise-from-notes', {
-        notesText: notesText || undefined,
-        notesImage: notesImage || undefined,
-        mimeType: mimeType || undefined,
-        selectedExam: examObj?.name
-      });
+      if (!combinedText || combinedText.trim().length < 20) {
+        setError("We couldn't read enough text. Try a clearer photo or higher-quality scan.");
+        return;
+      }
+
+      const { data } = await api.post(
+        '/api/ai/revise-from-notes',
+        {
+          notesText: combinedText.slice(0, 18000),
+          selectedExam: examObj?.name,
+        },
+        { timeout: 90000 }
+      );
       setNotesData(data);
-    } catch (err) { setError('Could not read your notes. Please try again.'); }
-    finally { setLoading(false); }
+    } catch (err) {
+      setError(err.response?.data?.error || err.message || 'Could not read your notes. Please try again.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const addToSpaced = (topic) => {
