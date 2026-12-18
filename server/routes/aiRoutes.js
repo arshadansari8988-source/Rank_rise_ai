@@ -9,7 +9,8 @@ import {
   detectWeakness,
   generateRevisionSheet,
   reviseFromNotes,
-  submitTest
+  submitTest,
+  extractNotes
 } from '../controllers/aiController.js';
 import { protect } from '../middleware/authMiddleware.js';
 
@@ -24,6 +25,7 @@ router.post('/generate-test-from-notes', protect, generateTestFromNotes);
 router.post('/detect-weakness', protect, detectWeakness);
 router.post('/generate-revision-sheet', protect, generateRevisionSheet);
 router.post('/revise-from-notes', protect, reviseFromNotes);
+router.post('/extract-notes', protect, express.json({ limit: '25mb' }), extractNotes);
 router.post('/submit-test', protect, submitTest);
 
 export default router;

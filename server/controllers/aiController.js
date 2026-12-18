@@ -16,6 +16,81 @@ Your style:
 - Occasionally challenge the student with a quick question to test understanding`;
 
 // Helper to strip markdown JSON blocks and parse safely
+const VISION_MODELS = [
+  process.env.GROQ_VISION_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct',
+  'meta-llama/llama-4-maverick-17b-128e-instruct',
+];
+
+const HANDWRITING_OCR_PROMPT = `Transcribe all handwritten and printed text on this page exactly as written. Preserve headings, bullet points, numbering, tables and the reading order. Write math in plain text/LaTeX using \\( \\) for inline math. Include formulas, units and diagram labels. Describe any diagram in one short line in [brackets]. If a word is unreadable write [unclear] instead of guessing. Output only the transcription, no commentary.`;
+
+async function runVisionOcr(imageList) {
+  let lastErr = null;
+  for (const model of VISION_MODELS) {
+    try {
+      const contentParts = [
+        { type: 'text', text: HANDWRITING_OCR_PROMPT },
+        ...imageList.map((img) => ({
+          type: 'image_url',
+          image_url: { url: `data:${img.mimeType || 'image/jpeg'};base64,${img.data}` },
+        })),
+      ];
+      const completion = await createGroqCompletion({
+        model,
+        messages: [{ role: 'user', content: contentParts }],
+        temperature: 0.2,
+        max_tokens: 2500,
+      });
+      return completion.choices[0].message.content || '';
+    } catch (err) {
+      lastErr = err;
+      console.warn(`Vision OCR failed on model ${model}:`, err.message);
+    }
+  }
+  throw lastErr || new Error('Vision OCR failed on all models');
+}
+
+export const extractNotes = async (req, res) => {
+  try {
+    if (!process.env.GROQ_API_KEY) return res.status(500).json({ error: 'GROQ_API_KEY is not set' });
+    const { images, pageOffset = 0 } = req.body || {};
+    if (!Array.isArray(images) || images.length === 0) {
+      return res.status(400).json({ error: 'No images provided for text extraction.' });
+    }
+    if (images.length > 20) {
+      return res.status(400).json({ error: 'Too many pages at once. Maximum 20 pages allowed.' });
+    }
+
+    const pages = [];
+    const warnings = [];
+    const BATCH_SIZE = 4;
+
+    for (let i = 0; i < images.length; i += BATCH_SIZE) {
+      const batch = images.slice(i, i + BATCH_SIZE);
+      try {
+        const text = await runVisionOcr(batch);
+        const pageNum = batch[0]?.page || pageOffset + i + 1;
+        pages.push({ page: pageNum, text: text.trim(), confidence: text.includes('[unclear]') ? 'medium' : 'high' });
+        if (text.includes('[unclear]')) {
+          warnings.push(`Page ${pageNum} had some hard-to-read handwriting.`);
+        }
+      } catch (err) {
+        const pageNum = batch[0]?.page || pageOffset + i + 1;
+        warnings.push(`Page ${pageNum} could not be read.`);
+      }
+    }
+
+    const mergedText = pages.map((p) => p.text).filter(Boolean).join('\n\n');
+    if (!mergedText) {
+      return res.status(422).json({ error: 'We could not read any text from these images. Try a clearer photo or higher-quality scan.', warnings });
+    }
+
+    res.json({ text: mergedText, pages, warnings });
+  } catch (err) {
+    console.error('Extract notes error:', err.message);
+    res.status(500).json({ error: err.message || 'Failed to extract text from notes.' });
+  }
+};
+
 const _legacyParseJsonSafely = (rawText) => {
   if (!rawText) return null;
   const trimmed = rawText.trim();
